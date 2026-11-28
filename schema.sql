@@ -8,7 +8,8 @@ CREATE TABLE users (
     full_name TEXT NOT NULL,
     role TEXT NOT NULL CHECK (role IN ('student', 'staff')),
     permit_expiry TEXT,  -- YYYY-MM-DD, students only
-    graduated_on TEXT    -- YYYY-MM-DD when the student finished; empty while studying
+    graduated_on TEXT,   -- YYYY-MM-DD when the student finished; empty while studying
+    must_change_password INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE requests (

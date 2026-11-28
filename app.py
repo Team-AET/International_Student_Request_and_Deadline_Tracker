@@ -124,7 +124,9 @@ def upgrade_db():
     columns = {row["name"] for row in db.execute("PRAGMA table_info(users)")}
     if "graduated_on" not in columns:
         db.execute("ALTER TABLE users ADD COLUMN graduated_on TEXT")
-        db.commit()
+    if "must_change_password" not in columns:
+        db.execute("ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0")
+    db.commit()
 
 
 # ---------- permit reminders ----------
@@ -160,11 +162,15 @@ def login_required(role=None):
         def wrapped(*args, **kwargs):
             if "user_id" not in session:
                 return redirect(url_for("login"))
-            user = get_db().execute("SELECT graduated_on FROM users WHERE id = ?", (session["user_id"],)).fetchone()
+            user = get_db().execute(
+                "SELECT graduated_on, must_change_password FROM users WHERE id = ?", (session["user_id"],)
+            ).fetchone()
             if user is None or user["graduated_on"]:  # graduated while logged in: end the session
                 session.clear()
                 flash(CLOSED_ACCOUNT, "error")
                 return redirect(url_for("login"))
+            if user["must_change_password"] and request.endpoint != "change_password":
+                return redirect(url_for("change_password"))
             if role and session["role"] != role:
                 abort(403)
             return view(*args, **kwargs)
@@ -221,23 +227,27 @@ def home():
 @app.route("/account/password", methods=["GET", "POST"])
 @login_required()
 def change_password():
+    db = get_db()
+    user = db.execute(
+        "SELECT password_hash, must_change_password FROM users WHERE id = ?", (session["user_id"],)
+    ).fetchone()
     if request.method == "POST":
-        db = get_db()
-        user = db.execute("SELECT password_hash FROM users WHERE id = ?", (session["user_id"],)).fetchone()
         new_password = request.form.get("new_password", "")
         if not check_password_hash(user["password_hash"], request.form.get("current_password", "")):
             flash("Your current password is not correct.", "error")
         elif not MIN_PASSWORD <= len(new_password) <= MAX_PASSWORD:
             flash(f"The new password needs {MIN_PASSWORD} to {MAX_PASSWORD} characters.", "error")
+        elif new_password == request.form.get("current_password", ""):
+            flash("Choose a password that is different from your current one.", "error")
         elif new_password != request.form.get("confirm_password", ""):
             flash("The two new passwords do not match.", "error")
         else:
-            db.execute("UPDATE users SET password_hash = ? WHERE id = ?",
+            db.execute("UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?",
                        (generate_password_hash(new_password), session["user_id"]))
             db.commit()
             flash("Your password was changed.", "success")
             return redirect(url_for("home"))
-    return render_template("change_password.html")
+    return render_template("change_password.html", forced=bool(user["must_change_password"]))
 
 
 # ---------- student pages ----------
@@ -381,8 +391,8 @@ def students():
             flash(error, "error")
         else:
             db.execute(
-                "INSERT INTO users (username, password_hash, full_name, role, permit_expiry) "
-                "VALUES (?, ?, ?, 'student', ?)",
+                "INSERT INTO users (username, password_hash, full_name, role, permit_expiry, must_change_password) "
+                "VALUES (?, ?, ?, 'student', ?, 1)",
                 (form["username"], generate_password_hash(password), form["full_name"], form["permit_expiry"] or None),
             )
             db.commit()
