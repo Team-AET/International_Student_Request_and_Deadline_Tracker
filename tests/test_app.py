@@ -102,7 +102,24 @@ def test_staff_adds_a_student_who_can_then_log_in(client):
     login(client, "staff")
     assert "Lina Park was added" in add_student(client)
     client.get("/logout")
-    assert "Welcome, Lina" in login(client, "lina", "welcome123").get_data(as_text=True)
+    page = login(client, "lina", "welcome123").get_data(as_text=True)
+    assert "Please choose your own password" in page
+    assert "Welcome, Lina" in change_password_as(client, "welcome123", "newpass456", "newpass456")
+
+
+def test_fr1_ac6_new_student_must_change_password_before_any_other_page(client):
+    login(client, "staff")
+    add_student(client)
+    client.get("/logout")
+    login(client, "lina", "welcome123")
+
+    for path in ("/student", "/student/requests/new"):
+        response = client.get(path)
+        assert response.status_code == 302
+        assert response.headers["Location"].endswith("/account/password")
+
+    change_password_as(client, "welcome123", "newpass456", "newpass456")
+    assert client.get("/student").status_code == 200
 
 
 def test_invalid_new_students_are_refused(client):
@@ -195,7 +212,7 @@ def test_graduates_leave_active_lists_but_keep_their_requests(client):
     assert "Amina Yusuf" in graduated_part
 
 
-def test_old_database_gets_the_graduated_column(tmp_path):
+def test_old_database_gets_the_new_columns(tmp_path):
     old_db = tmp_path / "old.db"
     with sqlite3.connect(old_db) as db:
         db.execute("CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, password_hash TEXT, "
@@ -205,6 +222,7 @@ def test_old_database_gets_the_graduated_column(tmp_path):
         tracker.upgrade_db()
         columns = {row["name"] for row in tracker.get_db().execute("PRAGMA table_info(users)")}
     assert "graduated_on" in columns
+    assert "must_change_password" in columns
 
 
 def staff_update(client, request_id, status, comment=""):
