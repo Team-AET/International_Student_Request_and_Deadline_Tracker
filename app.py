@@ -229,6 +229,8 @@ def change_password():
             flash("Your current password is not correct.", "error")
         elif not MIN_PASSWORD <= len(new_password) <= MAX_PASSWORD:
             flash(f"The new password needs {MIN_PASSWORD} to {MAX_PASSWORD} characters.", "error")
+        elif new_password == request.form.get("current_password", ""):
+            flash("Choose a password that is different from your current one.", "error")
         elif new_password != request.form.get("confirm_password", ""):
             flash("The two new passwords do not match.", "error")
         else:
