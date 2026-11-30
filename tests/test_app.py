@@ -1,6 +1,6 @@
 import re
 import sqlite3
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
@@ -40,6 +40,35 @@ def test_reminder_text_follows_the_60_and_30_day_rules():
     assert "by 2026-10-24" in tracker.reminder_text("2026-11-23", today)        # 30 days left: deadline is today
     assert "has passed" in tracker.reminder_text("2026-11-22", today)           # 29 days left
     assert "expired on 2026-10-01" in tracker.reminder_text("2026-10-01", today)
+
+
+@pytest.mark.parametrize(
+    ("days_left", "expected"),
+    [
+        pytest.param(61, None, id="61-days"),
+        pytest.param(60, "Apply for an extension by", id="60-days"),
+        pytest.param(31, "Apply for an extension by", id="31-days"),
+        pytest.param(30, "Apply for an extension by", id="30-days"),
+        pytest.param(29, "has passed", id="29-days"),
+        pytest.param(1, "has passed", id="1-day"),
+        pytest.param(0, "has passed", id="0-days"),
+        pytest.param(-1, "expired on", id="-1-day"),
+    ],
+)
+def test_fr5_ac4_reminder_text_at_each_boundary(days_left, expected):
+    today = date(2026, 10, 24)
+    text = tracker.reminder_text((today + timedelta(days=days_left)).isoformat(), today)
+    if expected is None:
+        assert text is None
+    else:
+        assert expected in text
+
+
+def test_fr5_ac4_day_30_deadline_is_today():
+    today = date(2026, 10, 24)
+    text = tracker.reminder_text((today + timedelta(days=30)).isoformat(), today)
+    assert f"by {today.isoformat()}" in text
+    assert "has passed" not in text
 
 
 def test_wrong_password_is_rejected(client):
