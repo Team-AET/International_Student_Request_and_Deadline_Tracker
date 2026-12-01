@@ -29,6 +29,8 @@ STUDENT_GROUPS = {"current": "u.graduated_on IS NULL", "graduated": "u.graduated
 REMINDER_DAYS = 60       # warn early enough to meet the legal deadline below
 APPLY_BEFORE_DAYS = 30   # Exit and Entry Administration Law, Article 32
 MAX_TEXT = 500
+PERMIT_MAX_PAST_DAYS = 365
+PERMIT_MAX_FUTURE_DAYS = 5 * 365
 MIN_PASSWORD, MAX_PASSWORD = 8, 128
 USERNAME_PATTERN = re.compile(r"[a-z0-9._-]{3,30}")
 DEMO_PASSWORD = "demo1234"  # sample accounts only, see README
@@ -153,6 +155,17 @@ def reminder_text(expiry, today=None):
     return f"Your residence permit expires on {expiry}. Apply for an extension by {deadline}."
 
 
+def permit_date_error(value, today=None):
+    try:
+        expiry = date.fromisoformat(value)
+    except ValueError:
+        return "Please enter a valid date."
+    today = today or date.today()
+    if expiry < today - timedelta(days=PERMIT_MAX_PAST_DAYS) or expiry > today + timedelta(days=PERMIT_MAX_FUTURE_DAYS):
+        return "That date looks wrong. Check it against your residence permit."
+    return None
+
+
 # ---------- login and security ----------
 
 def login_required(role=None):
@@ -270,10 +283,9 @@ def student_home():
 @login_required("student")
 def update_permit():
     value = request.form.get("permit_expiry", "")
-    try:
-        date.fromisoformat(value)
-    except ValueError:
-        flash("Please enter a valid date.", "error")
+    error = permit_date_error(value)
+    if error:
+        flash(error, "error")
     else:
         db = get_db()
         db.execute("UPDATE users SET permit_expiry = ? WHERE id = ?", (value, session["user_id"]))
@@ -367,10 +379,9 @@ def new_student_error(db, form, password):
     if not MIN_PASSWORD <= len(password) <= MAX_PASSWORD:
         return f"The starting password needs {MIN_PASSWORD} to {MAX_PASSWORD} characters."
     if form["permit_expiry"]:
-        try:
-            date.fromisoformat(form["permit_expiry"])
-        except ValueError:
-            return "Please enter a valid permit expiry date."
+        error = permit_date_error(form["permit_expiry"])
+        if error is not None:
+            return error
     return None
 
 

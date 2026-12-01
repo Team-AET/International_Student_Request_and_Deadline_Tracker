@@ -71,6 +71,54 @@ def test_fr5_ac4_day_30_deadline_is_today():
     assert "has passed" not in text
 
 
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        pytest.param((date(2026, 10, 24) - timedelta(days=365)).isoformat(), None, id="past-boundary"),
+        pytest.param(date(2026, 10, 24).isoformat(), None, id="today"),
+        pytest.param((date(2026, 10, 24) + timedelta(days=5 * 365)).isoformat(), None, id="future-boundary"),
+        pytest.param((date(2026, 10, 24) - timedelta(days=366)).isoformat(), "looks wrong", id="too-far-past"),
+        pytest.param((date(2026, 10, 24) + timedelta(days=5 * 365 + 1)).isoformat(), "looks wrong",
+                     id="too-far-future"),
+        pytest.param("not-a-date", "valid date", id="invalid-format"),
+        pytest.param("2026-02-30", "valid date", id="invalid-calendar-date"),
+    ],
+)
+def test_fr4_ac2_permit_date_limits(value, expected):
+    error = tracker.permit_date_error(value, date(2026, 10, 24))
+    if expected is None:
+        assert error is None
+    else:
+        assert expected in error
+
+
+def test_fr4_ac2_student_permit_update_refuses_bad_dates(client):
+    login(client, "carlos")
+    carlos_id = student_id("carlos")
+    with tracker.app.app_context():
+        original_expiry = tracker.get_db().execute(
+            "SELECT permit_expiry FROM users WHERE id = ?", (carlos_id,)
+        ).fetchone()["permit_expiry"]
+    token = csrf_token(client, "/student")
+
+    for value in ("1999-01-01", "2099-01-01"):
+        page = client.post("/student/permit", data={"permit_expiry": value, "csrf_token": token},
+                           follow_redirects=True).get_data(as_text=True)
+        assert "looks wrong" in page
+        with tracker.app.app_context():
+            saved_expiry = tracker.get_db().execute(
+                "SELECT permit_expiry FROM users WHERE id = ?", (carlos_id,)
+            ).fetchone()["permit_expiry"]
+        assert saved_expiry == original_expiry
+
+
+def test_fr4_ac2_new_student_with_out_of_range_permit_is_refused(client):
+    login(client, "staff")
+    page = add_student(client, permit_expiry="1999-01-01")
+    assert "looks wrong" in page
+    assert student_count() == 3
+
+
 def test_wrong_password_is_rejected(client):
     page = login(client, "amina", "not-the-password").get_data(as_text=True)
     assert "Wrong username or password" in page
