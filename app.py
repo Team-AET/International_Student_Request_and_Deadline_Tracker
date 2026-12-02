@@ -28,7 +28,7 @@ STATUS_ICONS = {"Submitted": "paper-plane-tilt", "In review": "hourglass-medium"
 STUDENT_GROUPS = {"current": "u.graduated_on IS NULL", "graduated": "u.graduated_on IS NOT NULL", "all": "1 = 1"}
 REMINDER_DAYS = 60       # warn early enough to meet the legal deadline below
 APPLY_BEFORE_DAYS = 30   # Exit and Entry Administration Law, Article 32
-MAX_TEXT = 500
+MAX_TEXT = 1000
 PERMIT_MAX_PAST_DAYS = 365
 PERMIT_MAX_FUTURE_DAYS = 5 * 365
 MIN_PASSWORD, MAX_PASSWORD = 8, 128
@@ -43,7 +43,7 @@ app.config.update(
     SECRET_KEY=os.environ.get("SECRET_KEY") or secrets.token_hex(16),
 )
 app.jinja_env.globals.update(reminder_days=REMINDER_DAYS, apply_before_days=APPLY_BEFORE_DAYS,
-                             min_password=MIN_PASSWORD, max_password=MAX_PASSWORD)
+                             min_password=MIN_PASSWORD, max_password=MAX_PASSWORD, max_text=MAX_TEXT)
 
 
 # ---------- page helpers ----------
@@ -301,7 +301,7 @@ def new_request():
         req_type = request.form.get("type")
         note = request.form.get("note", "").strip()
         if req_type not in REQUEST_TYPES or len(note) > MAX_TEXT:
-            flash(f"Please choose a request type and keep the note under {MAX_TEXT} characters.", "error")
+            flash(f"Please choose a request type and keep the note to {MAX_TEXT} characters or fewer.", "error")
         else:
             db = get_db()
             db.execute(
@@ -462,7 +462,7 @@ def manage_request(request_id):
         comment = request.form.get("staff_comment", "").strip()
         current = row["status"]
         if status not in STATUSES or len(comment) > MAX_TEXT:
-            flash(f"Please choose a valid status and keep the comment under {MAX_TEXT} characters.", "error")
+            flash(f"Please choose a valid status and keep the comment to {MAX_TEXT} characters or fewer.", "error")
         elif status != current and status not in NEXT_STATUSES[current]:
             flash(f"A request that is {current} cannot be changed to {status}.", "error")
         elif status == "Rejected" and not comment:

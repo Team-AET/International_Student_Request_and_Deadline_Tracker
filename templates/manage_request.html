@@ -32,7 +32,7 @@
       {% for s in statuses %}<option {{ 'selected' if s == r.status }}>{{ s }}</option>{% endfor %}
     </select>
     <label for="staff_comment">Comment for the student</label>
-    <textarea id="staff_comment" name="staff_comment" rows="4" maxlength="500"
+    <textarea id="staff_comment" name="staff_comment" rows="4" maxlength="{{ max_text }}"
               aria-describedby="comment-help">{{ r.staff_comment }}</textarea>
     <p id="comment-help" class="help">The student sees this comment next to the request. A reason is required when you reject.</p>
     <div class="actions">

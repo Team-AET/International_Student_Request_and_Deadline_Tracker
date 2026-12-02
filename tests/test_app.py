@@ -403,3 +403,51 @@ def test_fr3_ac3_another_students_request_returns_404(client):
 def test_fr3_ac3_missing_request_returns_404(client):
     login(client, "carlos")
     assert client.get("/student/requests/999999").status_code == 404
+
+
+def test_fr2_ac2_note_limit_is_1000_characters(client):
+    login(client, "carlos")
+    carlos_id = student_id("carlos")
+    with tracker.app.app_context():
+        initial_count = tracker.get_db().execute(
+            "SELECT COUNT(*) FROM requests WHERE student_id = ?", (carlos_id,)
+        ).fetchone()[0]
+
+    client.post("/student/requests/new", data={
+        "type": "Study certificate", "note": "a" * 1000,
+        "csrf_token": csrf_token(client, "/student/requests/new"),
+    }, follow_redirects=True)
+    with tracker.app.app_context():
+        saved_count = tracker.get_db().execute(
+            "SELECT COUNT(*) FROM requests WHERE student_id = ?", (carlos_id,)
+        ).fetchone()[0]
+    assert saved_count == initial_count + 1
+
+    page = client.post("/student/requests/new", data={
+        "type": "Study certificate", "note": "a" * 1001,
+        "csrf_token": csrf_token(client, "/student/requests/new"),
+    }, follow_redirects=True).get_data(as_text=True)
+    assert "1000 characters or fewer" in page
+    with tracker.app.app_context():
+        assert tracker.get_db().execute(
+            "SELECT COUNT(*) FROM requests WHERE student_id = ?", (carlos_id,)
+        ).fetchone()[0] == saved_count
+
+
+def test_br4_comment_limit_is_1000_characters(client):
+    login(client, "staff")
+    comment = "b" * 1000
+    staff_update(client, 3, "Submitted", comment)
+    assert request_row(3)["staff_comment"] == comment
+
+    page = staff_update(client, 3, "Submitted", "b" * 1001)
+    assert "1000 characters or fewer" in page
+    assert request_row(3)["staff_comment"] == comment
+
+
+def test_text_limit_reaches_both_forms(client):
+    login(client, "carlos")
+    assert 'maxlength="1000"' in client.get("/student/requests/new").get_data(as_text=True)
+    client.get("/logout")
+    login(client, "staff")
+    assert 'maxlength="1000"' in client.get("/staff/requests/3").get_data(as_text=True)
