@@ -71,6 +71,54 @@ def test_fr5_ac4_day_30_deadline_is_today():
     assert "has passed" not in text
 
 
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        pytest.param((date(2026, 10, 24) - timedelta(days=365)).isoformat(), None, id="past-boundary"),
+        pytest.param(date(2026, 10, 24).isoformat(), None, id="today"),
+        pytest.param((date(2026, 10, 24) + timedelta(days=5 * 365)).isoformat(), None, id="future-boundary"),
+        pytest.param((date(2026, 10, 24) - timedelta(days=366)).isoformat(), "looks wrong", id="too-far-past"),
+        pytest.param((date(2026, 10, 24) + timedelta(days=5 * 365 + 1)).isoformat(), "looks wrong",
+                     id="too-far-future"),
+        pytest.param("not-a-date", "valid date", id="invalid-format"),
+        pytest.param("2026-02-30", "valid date", id="invalid-calendar-date"),
+    ],
+)
+def test_fr4_ac2_permit_date_limits(value, expected):
+    error = tracker.permit_date_error(value, date(2026, 10, 24))
+    if expected is None:
+        assert error is None
+    else:
+        assert expected in error
+
+
+def test_fr4_ac2_student_permit_update_refuses_bad_dates(client):
+    login(client, "carlos")
+    carlos_id = student_id("carlos")
+    with tracker.app.app_context():
+        original_expiry = tracker.get_db().execute(
+            "SELECT permit_expiry FROM users WHERE id = ?", (carlos_id,)
+        ).fetchone()["permit_expiry"]
+    token = csrf_token(client, "/student")
+
+    for value in ("1999-01-01", "2099-01-01"):
+        page = client.post("/student/permit", data={"permit_expiry": value, "csrf_token": token},
+                           follow_redirects=True).get_data(as_text=True)
+        assert "looks wrong" in page
+        with tracker.app.app_context():
+            saved_expiry = tracker.get_db().execute(
+                "SELECT permit_expiry FROM users WHERE id = ?", (carlos_id,)
+            ).fetchone()["permit_expiry"]
+        assert saved_expiry == original_expiry
+
+
+def test_fr4_ac2_new_student_with_out_of_range_permit_is_refused(client):
+    login(client, "staff")
+    page = add_student(client, permit_expiry="1999-01-01")
+    assert "looks wrong" in page
+    assert student_count() == 3
+
+
 def test_wrong_password_is_rejected(client):
     page = login(client, "amina", "not-the-password").get_data(as_text=True)
     assert "Wrong username or password" in page
@@ -355,3 +403,51 @@ def test_fr3_ac3_another_students_request_returns_404(client):
 def test_fr3_ac3_missing_request_returns_404(client):
     login(client, "carlos")
     assert client.get("/student/requests/999999").status_code == 404
+
+
+def test_fr2_ac2_note_limit_is_1000_characters(client):
+    login(client, "carlos")
+    carlos_id = student_id("carlos")
+    with tracker.app.app_context():
+        initial_count = tracker.get_db().execute(
+            "SELECT COUNT(*) FROM requests WHERE student_id = ?", (carlos_id,)
+        ).fetchone()[0]
+
+    client.post("/student/requests/new", data={
+        "type": "Study certificate", "note": "a" * 1000,
+        "csrf_token": csrf_token(client, "/student/requests/new"),
+    }, follow_redirects=True)
+    with tracker.app.app_context():
+        saved_count = tracker.get_db().execute(
+            "SELECT COUNT(*) FROM requests WHERE student_id = ?", (carlos_id,)
+        ).fetchone()[0]
+    assert saved_count == initial_count + 1
+
+    page = client.post("/student/requests/new", data={
+        "type": "Study certificate", "note": "a" * 1001,
+        "csrf_token": csrf_token(client, "/student/requests/new"),
+    }, follow_redirects=True).get_data(as_text=True)
+    assert "1000 characters or fewer" in page
+    with tracker.app.app_context():
+        assert tracker.get_db().execute(
+            "SELECT COUNT(*) FROM requests WHERE student_id = ?", (carlos_id,)
+        ).fetchone()[0] == saved_count
+
+
+def test_br4_comment_limit_is_1000_characters(client):
+    login(client, "staff")
+    comment = "b" * 1000
+    staff_update(client, 3, "Submitted", comment)
+    assert request_row(3)["staff_comment"] == comment
+
+    page = staff_update(client, 3, "Submitted", "b" * 1001)
+    assert "1000 characters or fewer" in page
+    assert request_row(3)["staff_comment"] == comment
+
+
+def test_text_limit_reaches_both_forms(client):
+    login(client, "carlos")
+    assert 'maxlength="1000"' in client.get("/student/requests/new").get_data(as_text=True)
+    client.get("/logout")
+    login(client, "staff")
+    assert 'maxlength="1000"' in client.get("/staff/requests/3").get_data(as_text=True)
