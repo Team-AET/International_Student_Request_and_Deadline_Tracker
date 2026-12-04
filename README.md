@@ -29,8 +29,9 @@ Prototype for the Software Project Management semester project, Zhengzhou Univer
 
 All data is made up. The app does not connect to any university system.
 
-##Live Demo
+## Live Demo
 https://team-aet.github.io/International_Student_Request_and_Deadline_Tracker/
+
 ## Run it on Windows
 
 Open PowerShell in this folder and run:
