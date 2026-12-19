@@ -45,7 +45,7 @@
   </div>
   <fieldset class="uploads">
     <legend>Supporting documents <span class="optional">(optional)</span></legend>
-    <p class="help" id="formats">PDF, JPG or PNG · Up to 5 MB per file</p>
+    <p class="help" id="formats">PDF, JPG or PNG · {{ 'Under 4 MB combined' if config.HOSTED_DEMO else 'Up to 5 MB per file' }}</p>
     <div class="form-grid">
       {% for key, label in document_fields.items() %}
         <div class="field">

@@ -654,3 +654,18 @@ def test_invalid_file_with_matching_signature(client):
     page = add_student(client, passport=(BytesIO(b"%PDF-1.4\n%%EOF"), "fake.pdf"))
     assert "PDF, JPG or PNG" in page
     assert student_count() == 3
+
+
+def test_hosted_demo_isolates_sessions_and_keeps_role_switches(monkeypatch, tmp_path):
+    monkeypatch.setitem(tracker.app.config, "HOSTED_DEMO", True)
+    monkeypatch.setattr(tracker.tempfile, "gettempdir", lambda: str(tmp_path))
+    first = tracker.app.test_client()
+    second = tracker.app.test_client()
+    assert b"Temporary demo" in first.get("/login").data
+    assert b"Administration" in login(first, "admin").data
+    assert "Lina Park was added" in add_student(first)
+    first.get("/logout")
+    login(first, "staff")
+    assert b"Lina Park" in first.get("/staff/students").data
+    login(second, "staff")
+    assert b"Lina Park" not in second.get("/staff/students").data

@@ -102,3 +102,4 @@ html.dark { color-scheme:dark; --color-background:#101b2b; --color-card:#17283f;
 /* Keep the reusable symbol sheet outside the page layout under a strict CSP. */
 body > svg { display:none }
 .actions button:disabled { opacity:.5; cursor:default }
+.demo-notice { text-align:center; padding:10px 16px; background:var(--color-primary-soft); color:var(--color-foreground) }

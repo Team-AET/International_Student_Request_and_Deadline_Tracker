@@ -9,8 +9,9 @@ import os
 import re
 import secrets
 import sqlite3
+import tempfile
 from datetime import date, datetime, timedelta
-from functools import wraps
+from functools import lru_cache, wraps
 from io import BytesIO
 from pathlib import Path
 
@@ -48,13 +49,15 @@ USERNAME_PATTERN = re.compile(r"[a-z0-9._-]{3,30}")
 DEMO_PASSWORD = "demo1234"  # sample accounts only, see README
 CLOSED_ACCOUNT = "This account is closed because the student has graduated. Please contact the SIE office."
 
+HOSTED_DEMO = os.getenv("VERCEL") == "1" and os.getenv("TRACKER_MODE") != "production"
 app = Flask(__name__)
 app.config.update(
+    HOSTED_DEMO=HOSTED_DEMO,
     PRODUCTION=os.getenv("TRACKER_MODE") == "production",
-    SESSION_COOKIE_SECURE=os.getenv("TRACKER_MODE") == "production",
+    SESSION_COOKIE_SECURE=HOSTED_DEMO or os.getenv("TRACKER_MODE") == "production",
     SESSION_COOKIE_SAMESITE="Lax",
     PERMANENT_SESSION_LIFETIME=timedelta(minutes=30),
-    MAX_CONTENT_LENGTH=21 * 1024 * 1024,
+    MAX_CONTENT_LENGTH=(4 if HOSTED_DEMO else 21) * 1024 * 1024,
     DATABASE=os.environ.get("TRACKER_DB", str(BASE_DIR / "tracker.db")),
     # shortcut: a random key logs everyone out when the server restarts; set SECRET_KEY before real use
     SECRET_KEY=os.environ.get("SECRET_KEY") or secrets.token_hex(16),
@@ -81,11 +84,65 @@ def status_pill(status):
 
 # ---------- database ----------
 
+@lru_cache(maxsize=1)
+def demo_seed():
+    """Create the sample database once per worker without reading a local tracker.db."""
+    with app.app_context():
+        g.db = sqlite3.connect(":memory:")
+        g.db.row_factory = sqlite3.Row
+        init_db()
+        g.db.execute("INSERT INTO users(username,password_hash,full_name,role,is_admin) "
+                     "SELECT 'admin',password_hash,'Demo Administrator','staff',1 FROM users WHERE username='staff'")
+        g.db.commit()
+        return g.db.serialize()
+
+
+def demo_path():
+    folder = Path(tempfile.gettempdir()) / "sie-portal-demo"
+    folder.mkdir(exist_ok=True, mode=0o700)
+    key = session.get("sandbox")
+    if key and re.fullmatch("[0-9a-f]{32}", key):
+        existing = folder / (key + ".db")
+        if existing.is_file():
+            existing.touch()
+            return existing
+        session.clear()
+    cutoff = (datetime.now() - timedelta(minutes=45)).timestamp()
+    for old in folder.glob("*.db"):
+        try:
+            if old.stat().st_mtime < cutoff:
+                old.unlink()
+        except OSError:
+            continue
+    if sum(p.stat().st_size for p in folder.glob("*.db") if p.exists()) > 300 * 1024 * 1024:
+        abort(503)
+    key = secrets.token_hex(16)
+    path = folder / (key + ".db")
+    path.write_bytes(demo_seed())
+    session["sandbox"] = key
+    return path
+
+
+@app.before_request
+def prepare_demo():
+    if app.config["HOSTED_DEMO"] and request.endpoint != "static":
+        g.demo_database = demo_path()
+
+
+def clear_login():
+    sandbox = session.get("sandbox")
+    session.clear()
+    if sandbox and app.config["HOSTED_DEMO"]:
+        session["sandbox"] = sandbox
+
+
 def get_db():
     if "db" not in g:
-        g.db = sqlite3.connect(app.config["DATABASE"])
+        g.db = sqlite3.connect(g.get("demo_database", app.config["DATABASE"]))
         g.db.row_factory = sqlite3.Row
         g.db.execute("PRAGMA foreign_keys = ON")
+        if app.config["HOSTED_DEMO"]:
+            g.db.execute("PRAGMA max_page_count=4096")
     return g.db
 
 
@@ -226,6 +283,10 @@ def read_uploads(categories):
             if not valid or not valid_document(data, ext):
                 return [], f"{label} must be a PDF, JPG or PNG. Please reselect your attachments."
             uploads.append((label, ext, data))
+    if uploads and app.config["HOSTED_DEMO"]:
+        used = get_db().execute("SELECT coalesce(sum(length(content)),0) FROM documents").fetchone()[0]
+        if used + sum(len(data) for _, _, data in uploads) > 12 * 1024 * 1024:
+            return [], "This demo has reached its upload limit."
     return uploads, None
 
 
@@ -344,7 +405,7 @@ def login():
         elif user["graduated_on"]:
             flash(CLOSED_ACCOUNT, "error")
         else:
-            session.clear()  # start a fresh session after login
+            clear_login()  # start a fresh session after login
             db.commit()
             session.permanent = True
             session["admin"] = bool(user["is_admin"]) and user["role"] == "staff"
@@ -355,7 +416,7 @@ def login():
 
 @app.route("/logout")
 def logout():
-    session.clear()
+    clear_login()
     return redirect(url_for("login"))
 
 
@@ -902,7 +963,7 @@ def page_error(error):
                 403: "Your account cannot access this page.",
                 404: "This record is unavailable.",
                 409: "The record has changed. Refresh before trying again.",
-                413: "Upload up to four files of 5 MB each.",
+                413: "Demo limit: 4 MB total." if app.config["HOSTED_DEMO"] else "Upload up to four files of 5 MB each.",
                 429: "Too many attempts. Try again in five minutes."}
     return render_template("error.html", code=error.code, message=messages[error.code]), error.code
 

@@ -20,7 +20,7 @@
     <p id="note-help" class="help">Up to {{ max_text }} characters.</p>
     <label for="supporting_file">Additional supporting file <span class="optional">(optional)</span></label>
     <input id="supporting_file" type="file" multiple name="supporting_file" accept=".pdf,.jpg,.jpeg,.png" aria-describedby="formats">
-    <p class="help" id="formats">PDF, JPG or PNG · Up to 4 files, 5 MB each</p>
+    <p class="help" id="formats">PDF, JPG or PNG · {{ 'Under 4 MB combined' if config.HOSTED_DEMO else 'Up to 4 files, 5 MB each' }}</p>
     <div class="actions">
       <button class="btn" type="submit">{{ icon('paper-plane-tilt') }}<span>Submit request</span></button>
       <a class="btn btn-secondary" href="{{ url_for('student_home') }}">Cancel</a>

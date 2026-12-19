@@ -96,6 +96,13 @@ Stop the server, switch back to feature/university-portal and remove the tempora
 before restarting to use tracker.db again.
 
 ## Live Demo
+
+On Vercel the Flask entry point uses temporary sample databases isolated by a signed browser cookie.
+Data can disappear on idle cleanup, restarts, redeployment or a change of worker. Use fictional data only.
+The hosted demo accepts submissions under 4 MB total and up to 12 MB of attachments per demo session.
+The sample admin is available only in hosted demo mode. A public demo must never use a real database.
+The GitHub Pages project page is available here.
+
 https://team-aet.github.io/International_Student_Request_and_Deadline_Tracker/
 
 ## Run it on Windows

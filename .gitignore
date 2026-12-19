@@ -4,3 +4,7 @@ __pycache__/
 *.db
 .vscode/*
 !.vscode/settings.json
+
+.vercel/
+.env*
+*.db-*

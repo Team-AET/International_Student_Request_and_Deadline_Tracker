@@ -15,7 +15,7 @@
     {% endfor %}
   </div>
   {% if staff %}
-    <h3>Upload new documents</h3><p>PDF, JPG or PNG · 5 MB per file. Previous versions are retained.</p>
+    <h3>Upload new documents</h3><p>PDF, JPG or PNG · {{ 'Under 4 MB combined' if config.HOSTED_DEMO else '5 MB per file' }}. Previous versions are retained.</p>
     <div class="form-grid">
       {% for k,label in document_fields.items() %}<label>{{ label }}<input type="file" name="{{ k }}" accept=".pdf,.jpg,.jpeg,.png"></label>{% endfor %}
     </div>

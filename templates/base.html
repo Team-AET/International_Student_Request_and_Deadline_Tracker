@@ -53,6 +53,11 @@
       </div>
     {% endif %}
   </header>
+  {% if config.HOSTED_DEMO %}
+    <div class="demo-notice">Temporary demo · Use fictional data only · Changes may reset · 4 MB total per submission
+      {% if not session.user_id %}<br>Student <b>amina</b> · Staff <b>staff</b> · Admin <b>admin</b> via Staff · Password <b>demo1234</b>{% endif %}
+    </div>
+  {% endif %}
   <main id="content">
     {% for category, message in get_flashed_messages(with_categories=true) %}
       <p class="flash flash-{{ category }}" role="status">
