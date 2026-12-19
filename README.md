@@ -25,12 +25,61 @@ documents. The history starts with the last known state for records created befo
 
 The bell opens notifications. Staff can publish announcements and shared deadlines there. The dashboard
 highlights deadlines within 60 days and overdue items. Reports include CSV downloads and browser printing.
-The language control translates common interface labels into Chinese. Some messages remain in English.
+Use the language switch for Simplified Chinese and English. Names, uploaded files, messages and free text
+stay in their original language. The calendar separates each student's schedule from the staff overview.
+Staff can download eight reports in CSV, Excel and PDF. Expiry reports include overdue documents.
+
+## Administration
+
+After running the app once to initialize the database, create a local administrator from the project folder.
+The command prompts for the password twice. Admins use Staff login. There is no default admin password.
+
+```powershell
+.\.venv\Scripts\python -m flask --app app create-admin admin
+```
+
+Administrators can create staff accounts, grant or revoke admin access, suspend and reactivate users,
+review activity and inspect delivery counts. A change of privileges invalidates the affected sessions.
+The audit log includes account IDs, route names, resource identifiers and HTTP results. An HTTP success
+means the page was served. Validation messages may still have been shown.
+
+## Email delivery
+
+Users opt in under Email preferences. Notifications contain a generic sign-in prompt. The portal does
+not send attachments or personal details by email. When SMTP is absent messages remain queued.
+Set SMTP_HOST and SMTP_FROM in the delivery process environment. SMTP_PORT defaults to 587 with
+mandatory STARTTLS. Set SMTP_USER and SMTP_PASSWORD if required. Keep credentials out of Git.
+
+```powershell
+.\.venv\Scripts\python -m flask --app app deliver
+```
+
+Run the command periodically on the host for unattended delivery. It generates outstanding reminders
+and sends up to 100 queued messages per run. Failed connections leave messages pending for retry.
+Reminder thresholds are 60, 30, 7, 0 days and overdue. Opening a dashboard also generates reminders.
+Opting out cancels pending mail. No external scheduler is installed automatically.
+
+## Database management
+
+Use unique local paths. Restore always writes a new verified copy. Stop the web server before switching
+databases. Keep copies protected because they include uploaded documents.
+
+```powershell
+.\.venv\Scripts\python -m flask --app app backup local-backup.db
+.\.venv\Scripts\python -m flask --app app restore local-backup.db restored.db
+$env:TRACKER_DB = (Resolve-Path restored.db).Path
+.\.venv\Scripts\python app.py
+```
+
+TRACKER_MODE=production requires an explicit TRACKER_DB and SECRET_KEY, enables Secure cookies and
+skips demo seeding on a new database. Use HTTPS and a production application server for deployment.
+The local Flask server is for development. The portal has no antivirus service or automatic data deletion.
+Before real deployment, establish access, retention, encryption and backup procedures for identity documents.
 
 ## Local data and rollback
 
 Use sample data only. The SQLite database contains uploaded documents and is not encrypted by the app.
-File signature checks do not scan for malware. No emails are sent. Never commit database files or exports.
+PDF and image parsing does not replace malware scanning. Never commit database files or exports.
 
 Starting the portal with Python upgrades the configured database automatically. Back up the database
 before upgrading. To revisit the earlier version locally, stop the server and switch to the saved branch
@@ -61,7 +110,7 @@ python -m venv .venv
 
 Then open http://127.0.0.1:5000 in a browser. Stop the server with Ctrl+C.
 
-The first run creates `tracker.db` with sample data. Delete `tracker.db` to start again with fresh sample data.
+The first run creates `tracker.db` with sample data. Choose a new TRACKER_DB path to start another demo.
 An older `tracker.db` is upgraded automatically when the app starts, so its data is kept.
 
 ## Sample accounts
@@ -86,7 +135,9 @@ All sample accounts use the password `demo1234`.
 | File | Purpose |
 | --- | --- |
 | app.py | Pages, login, database and permit reminder logic |
-| schema.sql | Database tables |
+| schema.sql and portal.sql | Core tables, indexes and notifications |
+| services.py | Upload checks, delivery, backup and restore |
+| reports.py | Staff exports |
 | templates/ | HTML pages |
 | static/style.css | Page styling |
 | static/fonts/ | Fonts used by the pages, with their licences |

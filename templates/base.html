@@ -35,6 +35,9 @@
           <a href="/staff#requests">{{ icon('tray') }}<span>Requests</span></a>
           <a href="/staff#reports">{{ icon('file-text') }}<span>Reports</span></a>
         {% endif %}
+        {% if session.admin %}<a href="/admin">{{ icon('key') }}<span>Administration</span></a>{% endif %}
+        <a href="/calendar">{{ icon('calendar-blank') }}<span>Calendar</span></a>
+        <a href="/preferences">{{ icon('bell-ringing') }}<span>Email preferences</span></a>
         <a href="/updates#dates">{{ icon('clock') }}<span>Deadlines</span></a>
         <a href="/updates#news">{{ icon('paper-plane-tilt') }}<span>Announcements</span></a>
       </nav>
@@ -42,8 +45,8 @@
         <a class="bell" href="/updates" aria-label="Notifications">{{ icon('bell-ringing') }} {{ unread }}</a>
         <span class="avatar" aria-hidden="true">{{ session.name.split()|map('first')|join }}</span>
         <span class="who">
-          <strong>{{ session.name }}</strong>
-          <small>{{ 'SIE office staff' if session.role == 'staff' else 'Student' }}</small>
+          <strong><span translate="no">{{ session.name }}</span></strong>
+          <small>{{ 'Administrator' if session.admin else 'SIE office staff' if session.role == 'staff' else 'Student' }}</small>
         </span>
         <a class="btn btn-ghost" href="{{ url_for('change_password') }}" title="Change password">{{ icon('key') }}<span>Password</span></a>
         <a class="btn btn-ghost" href="{{ url_for('logout') }}" title="Log out">{{ icon('sign-out') }}<span>Log out</span></a>
@@ -58,7 +61,7 @@
     {% endfor %}
     {% block content %}{% endblock %}
   </main>
-  <footer>Software Project Management prototype, Zhengzhou University. Sample data only.</footer>
+  {% if not config.PRODUCTION %}<footer>Software Project Management prototype, Zhengzhou University. Sample data only.</footer>{% endif %}
   <script src="/static/portal.js"></script>
 </body>
 </html>

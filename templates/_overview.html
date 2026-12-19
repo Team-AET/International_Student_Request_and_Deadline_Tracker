@@ -8,6 +8,6 @@
     {% for day, label, n in due[:3] %}
       <div class="line">{{ label }} <span class="badge {{ 'badge-danger' if n <= 7 else 'badge-warning' if n <= 60 else '' }}">{{ day }}</span></div>
     {% else %}<p>No upcoming deadlines.</p>{% endfor %}
-    {% if news %}<a href="/updates#news">{{ icon('bell-ringing') }} {{ news[0].title }}</a>{% endif %}
+    {% if news %}<a href="/updates#news">{{ icon('bell-ringing') }} <span translate="no">{{ news[0].title }}</span></a>{% endif %}
   </section>
 </div>

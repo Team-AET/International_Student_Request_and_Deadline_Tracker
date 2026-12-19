@@ -81,15 +81,15 @@
             <td class="nowrap">
               <span class="person">
                 <span class="avatar avatar-sm" aria-hidden="true">{{ s.full_name.split()|map('first')|join }}</span>
-                <strong>{{ s.full_name }}</strong>
+                <strong><span translate="no">{{ s.full_name }}</span></strong>
               </span>
             </td>
-            <td><a href="/profile/{{ s.id }}">{{ s.username }}</a><br>{{ s.student_number or '' }}
+            <td><a href="/profile/{{ s.id }}"><span translate="no">{{ s.username }}</span></a><br>{{ s.student_number or '' }}
                 {% if s.nationality or s.sex or s.passport_number or s.phone_number or documents.get(s.id) %}
                   <details class="student-info">
                     <summary>Details</summary>
                     {% for key, label in profile_fields.items() if s[key] %}
-                      <div><strong>{{ label }}</strong> {{ s[key] }}</div>
+                      <div><strong>{{ label }}</strong> <span translate="no">{{ ('••••' ~ s[key][-3:]) if key == 'passport_number' else s[key] }}</span></div>
                     {% endfor %}
                     {% for doc in documents.get(s.id, []) %}
                       <div><a href="{{ url_for('download_document', document_id=doc.id) }}">{{ doc.category }}{{ doc.extension }}</a></div>
@@ -112,7 +112,7 @@
             <td>{{ s.request_count }}</td>
             <td class="right">
               <form method="post" action="{{ url_for('graduate_student', student_id=s.id) }}"
-                    onsubmit="return confirm('Mark this student as graduated? They will no longer be able to log in.');">
+                    data-confirm="Mark this student as graduated? They will no longer be able to log in.">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <button class="btn btn-secondary" type="submit" title="Mark as graduated">{{ icon('graduation-cap') }}<span>Mark as graduated</span></button>
               </form>
@@ -143,15 +143,15 @@
               <td class="nowrap">
                 <span class="person">
                   <span class="avatar avatar-sm avatar-muted" aria-hidden="true">{{ s.full_name.split()|map('first')|join }}</span>
-                  <strong>{{ s.full_name }}</strong>
+                  <strong><span translate="no">{{ s.full_name }}</span></strong>
                 </span>
               </td>
-              <td><a href="/profile/{{ s.id }}">{{ s.username }}</a><br>{{ s.student_number or '' }}
+              <td><a href="/profile/{{ s.id }}"><span translate="no">{{ s.username }}</span></a><br>{{ s.student_number or '' }}
                 {% if s.nationality or s.sex or s.passport_number or s.phone_number or documents.get(s.id) %}
                   <details class="student-info">
                     <summary>Details</summary>
                     {% for key, label in profile_fields.items() if s[key] %}
-                      <div><strong>{{ label }}</strong> {{ s[key] }}</div>
+                      <div><strong>{{ label }}</strong> <span translate="no">{{ ('••••' ~ s[key][-3:]) if key == 'passport_number' else s[key] }}</span></div>
                     {% endfor %}
                     {% for doc in documents.get(s.id, []) %}
                       <div><a href="{{ url_for('download_document', document_id=doc.id) }}">{{ doc.category }}{{ doc.extension }}</a></div>

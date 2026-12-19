@@ -61,9 +61,9 @@
             <tr>
               <td class="nowrap">{{ r.created_at[:10] }}</td>
               <td><a href="{{ url_for('request_detail', request_id=r.id) }}"><small>REQ-{{ "%05d"|format(r.id) }}</small><br><strong>{{ r.type }}</strong></a></td>
-              <td>{{ r.note or '-' }}</td>
+              <td><span translate="no">{{ r.note or '-' }}</span></td>
               <td>{{ status_pill(r.status) }}</td>
-              <td>{{ r.staff_comment or '-' }}</td>
+              <td><span translate="no">{{ r.staff_comment or '-' }}</span></td>
             </tr>
           {% endfor %}
         </tbody>

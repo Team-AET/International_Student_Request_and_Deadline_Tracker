@@ -78,3 +78,27 @@ html.dark { color-scheme:dark; --color-background:#101b2b; --color-card:#17283f;
 @media(min-width:1050px) and (max-width:1340px) {
   .stat { flex-direction:column; align-items:flex-start }
 }
+
+.calendar { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); margin:18px 0; gap:3px }
+.calendar strong { text-align:center; color:var(--color-muted-foreground); padding:10px 0 }
+.day { min-height:100px; padding:8px; border-radius:7px; border:1px solid var(--color-border-soft); overflow-wrap:anywhere }
+.day a { font-weight:bold; display:block; text-decoration:none }
+.day b { float:right; background:var(--color-primary-soft); padding:0 6px; border-radius:12px }
+.day small { display:block; padding:4px; margin-top:4px; background:var(--color-muted); border-radius:4px }
+.day small.urgent { color:#902626; background:#ffe8e8 }
+.today { outline:2px solid var(--color-primary) }
+.outside { background:var(--color-background); color:var(--color-muted-foreground) }
+.line:target { background:var(--color-primary-soft) }
+.exports { display:flex; gap:14px }
+.opt { display:flex; align-items:center; gap:10px }
+.opt input { width:20px }
+@media(max-width:760px) {
+ .day { min-height:48px; padding:4px; font-size:14px }
+ .day small { display:none }
+ .day b { display:block; float:none; width:fit-content }
+ .calendar { gap:2px; font-size:13px }
+}
+
+/* Keep the reusable symbol sheet outside the page layout under a strict CSP. */
+body > svg { display:none }
+.actions button:disabled { opacity:.5; cursor:default }

@@ -4,8 +4,17 @@ from datetime import date, timedelta
 from io import BytesIO
 
 import pytest
+from pypdf import PdfWriter
 
 import app as tracker
+
+
+def sample_pdf():
+    writer = PdfWriter()
+    writer.add_blank_page(width=100, height=100)
+    stream = BytesIO()
+    writer.write(stream)
+    return stream.getvalue()
 
 
 @pytest.fixture
@@ -456,11 +465,13 @@ def test_text_limit_reaches_both_forms(client):
 
 def test_staff_documents_are_private(client):
     login(client, "staff")
-    pdf = b"%PDF-1.4\n%%EOF"
+    pdf = sample_pdf()
     files = {key: (BytesIO(pdf), "scan.pdf") for key in tracker.DOCUMENTS}
     page = add_student(client, nationality="Bangladeshi", sex="Female", passport_number="AB123",
                        phone_number="+88012345", **files)
-    assert all(value in page for value in ("Bangladeshi", "Female", "AB123", "+88012345"))
+    assert all(value in page for value in ("Bangladeshi", "Female", "••••123", "+88012345"))
+    assert "AB123" not in page
+    assert b"AB123" in client.get(f"/profile/{student_id('lina')}").data
     for index in range(1, 5):
         assert client.get(f"/documents/{index}").data == pdf
     login(client, "amina")
@@ -471,7 +482,7 @@ def test_request_evidence_access(client):
     login(client, "amina")
     path = "/student/requests/new"
     data = {"type": "Study certificate", "email": "amina@example.org", "csrf_token": csrf_token(client, path)}
-    pdf = b"%PDF-1.4\n%%EOF"
+    pdf = sample_pdf()
     assert client.post(path, data={**data, "supporting_file": (BytesIO(pdf), "proof.pdf")}).status_code == 302
     assert b"amina@example.org" in client.get("/student/requests/5").data
     assert client.get("/documents/1").data == pdf
@@ -516,7 +527,7 @@ def test_document_cycle_and_alerts(client):
     assert b"Open Monday" in client.get("/updates").data
     path = "/student/requests/1"
     assert b"Attach proof" in client.get(path).data
-    data = {"csrf_token": csrf_token(client, path), "supporting_file": (BytesIO(b"%PDF-1.4\n%%EOF"), "proof.pdf")}
+    data = {"csrf_token": csrf_token(client, path), "supporting_file": (BytesIO(sample_pdf()), "proof.pdf")}
     assert client.post("/student/respond/1", data=data).status_code == 302
     assert request_row(1)["status"] == "In review"
     assert b"Attach proof" in client.get(path).data
@@ -525,7 +536,7 @@ def test_document_cycle_and_alerts(client):
 
 def test_verification_and_migration(client):
     login(client, "staff")
-    add_student(client, passport=(BytesIO(b"%PDF-1.4\n%%EOF"), "a.pdf"))
+    add_student(client, passport=(BytesIO(sample_pdf()), "a.pdf"))
     path = f"/profile/{student_id('lina')}"
     data = {"csrf_token": csrf_token(client, path), "decision": "Verified"}
     assert b"Verified" in client.post("/verify/1", data=data, follow_redirects=True).data
@@ -546,14 +557,100 @@ def test_staff_reset_forces_new_password(client):
 def test_multiple_files_and_issued_document(client):
     login(client, "amina")
     path = "/student/requests/new"
-    files = [(BytesIO(b"%PDF-1.4\n%%EOF"), "proof.pdf") for _ in range(2)]
+    files = [(BytesIO(sample_pdf()), "proof.pdf") for _ in range(2)]
     data = {"type": "Transcript", "csrf_token": csrf_token(client, path), "supporting_file": files}
     assert client.post(path, data=data).status_code == 302
     assert client.get("/student/requests/5").data.count(b"Download PDF") == 2
     login(client, "staff")
     path = "/staff/requests/1"
     data = {"csrf_token": csrf_token(client, path), "status": "Approved",
-            "issued": (BytesIO(b"%PDF-1.4\n%%EOF"), "issued.pdf")}
+            "issued": (BytesIO(sample_pdf()), "issued.pdf")}
     assert client.post(path, data=data).status_code == 302
     login(client, "amina")
     assert b"Issued document" in client.get("/student/requests/1").data
+
+
+def test_administration_and_suspension(client):
+    login(client, "staff")
+    assert client.get("/admin").status_code == 403
+    runner = tracker.app.test_cli_runner()
+    result = runner.invoke(args=["create-admin", "rootadmin"], input="staff-pass123\nstaff-pass123\n")
+    assert result.exit_code == 0, result.output
+    assert b"Activity log" in login(client, "rootadmin", "staff-pass123").data
+    token = csrf_token(client, "/admin")
+    data = {"csrf_token": token, "action": "create", "name": "New Staff", "username": "newstaff",
+            "password": "staff-pass123"}
+    assert b"New Staff" in client.post("/admin", data=data, follow_redirects=True).data
+    data.update(action="suspend", uid=student_id("amina"))
+    assert client.post("/admin", data=data).status_code == 302
+    client.get("/logout")
+    assert b"Wrong username" in login(client, "amina").data
+    login(client, "sara")
+    assert client.get("/admin").status_code == 403
+
+
+def test_calendar_scope_and_headers(client):
+    login(client, "amina")
+    month = (date.today()+timedelta(days=50)).strftime("%Y-%m")
+    page = client.get("/calendar?month="+month)
+    assert page.status_code == 200 and b"Carlos Mendes" not in page.data
+    assert "no-store" in page.headers["Cache-Control"]
+    assert "frame-ancestors" in page.headers["Content-Security-Policy"]
+    assert client.get("/calendar?month=bad").status_code == 400
+    login(client, "staff")
+    assert b"Carlos Mendes" in client.get("/calendar?month="+month).data
+
+
+def test_report_formats(client):
+    from openpyxl import load_workbook
+    from pypdf import PdfReader
+
+    login(client, "staff")
+    for kind in tracker.REPORTS:
+        path = "/staff/report/" + kind
+        assert client.get(path).data.startswith(b"\xef\xbb\xbf")
+        assert load_workbook(BytesIO(client.get(path+"?format=xlsx").data)).active.max_row >= 1
+        assert len(PdfReader(BytesIO(client.get(path+"?format=pdf").data)).pages) >= 1
+    assert client.get("/staff/report/students?format=html").status_code == 404
+
+
+def test_opt_in_email_and_reminder_deduplication(client):
+    from unittest.mock import patch
+
+    import services
+
+    login(client, "amina")
+    data = {"csrf_token": csrf_token(client, "/preferences"), "email": "student@example.org", "enabled": "on"}
+    assert client.post("/preferences", data=data).status_code == 302
+    with tracker.app.app_context():
+        db = tracker.get_db()
+        assert services.queue_reminders(db) == 0
+        tracker.notify("Private update", student_id("amina"))
+        db.commit()
+        assert services.send_pending(db, {}) == 0
+        with patch("services.smtplib.SMTP") as smtp:
+            config = {"SMTP_FROM": "office@example.org", "SMTP_HOST": "example.org"}
+            assert services.send_pending(db, config) == 1
+            assert services.send_pending(db, config) == 0
+            server = smtp.return_value.__enter__.return_value
+            server.starttls.assert_called_once()
+            message = server.send_message.call_args.args[0]
+            assert message["To"] == "student@example.org" and "Private update" not in message.get_content()
+
+
+def test_backup_and_restore(client, tmp_path):
+    runner = tracker.app.test_cli_runner()
+    backup = str(tmp_path / "backup.db")
+    restored = str(tmp_path / "restored.db")
+    assert runner.invoke(args=["backup", backup]).exit_code == 0
+    assert runner.invoke(args=["restore", backup, restored]).exit_code == 0
+    assert runner.invoke(args=["restore", backup, restored]).exit_code != 0
+    with sqlite3.connect(restored) as db:
+        assert db.execute("SELECT COUNT(*) FROM requests").fetchone()[0] == 4
+
+
+def test_invalid_file_with_matching_signature(client):
+    login(client, "staff")
+    page = add_student(client, passport=(BytesIO(b"%PDF-1.4\n%%EOF"), "fake.pdf"))
+    assert "PDF, JPG or PNG" in page
+    assert student_count() == 3

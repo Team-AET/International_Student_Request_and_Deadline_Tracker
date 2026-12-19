@@ -41,7 +41,7 @@
       {% for s in expiring %}
         <li>
           <span class="avatar avatar-sm" aria-hidden="true">{{ s.name.split()|map('first')|join }}</span>
-          <div><strong>{{ s.name }}</strong><small>Expires {{ s.expiry }}</small></div>
+          <div><strong><span translate="no">{{ s.name }}</span></strong><small>Expires {{ s.expiry }}</small></div>
           <span class="badge {{ 'badge-danger' if s.days < apply_before_days else 'badge-warning' }}">
             {{ 'Expired' if s.days < 0 else (s.days ~ ' days left') }}
           </span>
@@ -96,7 +96,7 @@
           <tr>
             <td class="muted">{{ r.id }}</td>
             <td class="nowrap">
-              <strong>{{ r.full_name }}</strong>
+              <strong><span translate="no">{{ r.full_name }}</span></strong>
               {% if r.graduated_on %}<span class="tag">{{ icon('graduation-cap') }}Graduated</span>{% endif %}
             </td>
             <td>{{ r.type }}</td>
@@ -113,9 +113,14 @@
     </table>
   </div>
 </section>
-<section class="card" id="reports"><h2>Reports</h2><div class="actions">
-  <a class="btn btn-secondary" href="/staff/report/students">Students CSV</a>
-  <a class="btn btn-secondary" href="/staff/report/requests">Requests CSV</a>
-  <button class="btn btn-secondary" onclick="window.print()">Print / PDF</button>
-</div></section>
+<section class="card" id="reports">
+  <h2>Reports</h2><p class="muted">Expiry reports include overdue documents and the next 60 days.</p>
+  {% for key,info in report_types.items() %}
+    <div class="line"><strong>{{ info[0] }}</strong>
+      <div class="exports">{% for fmt in ['csv','xlsx','pdf'] %}
+        <a href="{{ url_for('report',kind=key,format=fmt) }}">{{ fmt|upper }}</a>
+      {% endfor %}</div>
+    </div>
+  {% endfor %}
+</section>
 {% endblock %}

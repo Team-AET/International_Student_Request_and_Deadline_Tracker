@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Student profile{% endblock %}
 {% block content %}
-<h1>{{ student.full_name }}</h1><p class="muted">{{ student.username }} · {{ student.student_number or 'No student ID' }}</p>
+<h1><span translate="no">{{ student.full_name }}</span></h1><p class="muted"><span translate="no">{{ student.username }}</span> · {{ student.student_number or 'No student ID' }}</p>
 <form method="post" class="card" enctype="multipart/form-data">
   <h2>Student profile</h2>
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -36,7 +36,7 @@
   {% for d in docs %}
     <article class="event">
       <strong>{{ d.category }}</strong> · {{ d.uploaded or '' }} · {{ d.decision or 'Pending verification' }}
-      {% if d.reason %}<p>{{ d.reason }}</p>{% endif %}
+      {% if d.reason %}<p><span translate="no">{{ d.reason }}</span></p>{% endif %}
       {% if staff %}
         <a href="/documents/{{ d.id }}">Download {{ d.extension }}</a>
         <form method="post" action="/verify/{{ d.id }}" class="actions">

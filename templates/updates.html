@@ -21,7 +21,7 @@
 </section>
 <section class="card" id="news"><h2>Announcements</h2>
   {% for notice in news %}
-    <article class="event"><strong>{{ notice.title }}</strong><p>{{ notice.body }}</p><small>{{ notice.author }} · {{ notice.created }}</small></article>
+    <article class="event"><strong><span translate="no">{{ notice.title }}</span></strong><p><span translate="no">{{ notice.body }}</span></p><small>{{ notice.author }} · {{ notice.created }}</small></article>
   {% else %}No active announcements.{% endfor %}
 </section>
 {% if session.role == "staff" %}
