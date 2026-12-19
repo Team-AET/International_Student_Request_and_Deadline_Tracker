@@ -8,3 +8,5 @@ __pycache__/
 .vercel/
 .env*
 *.db-*
+_demo_session.key
+/public/static/

@@ -669,3 +669,17 @@ def test_hosted_demo_isolates_sessions_and_keeps_role_switches(monkeypatch, tmp_
     assert b"Lina Park" in first.get("/staff/students").data
     login(second, "staff")
     assert b"Lina Park" not in second.get("/staff/students").data
+
+
+def test_demo_login_survives_worker_change(tmp_path, monkeypatch):
+    for worker in ("first", "second", "third"):
+        (tmp_path / worker).mkdir()
+    monkeypatch.setitem(tracker.app.config, "HOSTED_DEMO", True)
+    monkeypatch.setattr(tracker.tempfile, "gettempdir", lambda: str(tmp_path / "first"))
+    browser = tracker.app.test_client()
+    token = csrf_token(browser, "/login?role=student")
+    monkeypatch.setattr(tracker.tempfile, "gettempdir", lambda: str(tmp_path / "second"))
+    payload = {"username": "amina", "password": tracker.DEMO_PASSWORD, "csrf_token": token}
+    assert browser.post("/login?role=student", data=payload).status_code == 302
+    monkeypatch.setattr(tracker.tempfile, "gettempdir", lambda: str(tmp_path / "third"))
+    assert b"Welcome, Amina" in browser.get("/student").data
