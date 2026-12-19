@@ -9,7 +9,7 @@
   <span class="muted">{{ current|length }} current, {{ graduated|length }} graduated</span>
 </div>
 
-<form method="post" class="card" autocomplete="off">
+<form method="post" enctype="multipart/form-data" class="card" autocomplete="off">
   <div class="card-head">
     <h2>{{ icon('user-plus') }}Add a student</h2>
   </div>
@@ -35,7 +35,26 @@
       <label for="permit_expiry">Permit expiry date <span class="optional">(optional)</span></label>
       <input id="permit_expiry" name="permit_expiry" type="date" value="{{ form.permit_expiry }}">
     </div>
+    {% for key, label in profile_fields.items() %}
+      <div class="field">
+        <label for="{{ key }}">{{ label }} <span class="optional">(optional)</span></label>
+        <input id="{{ key }}" name="{{ key }}" type="{{ 'tel' if key == 'phone_number' else 'text' }}"
+               maxlength="100" value="{{ form[key] }}">
+      </div>
+    {% endfor %}
   </div>
+  <fieldset class="uploads">
+    <legend>Supporting documents <span class="optional">(optional)</span></legend>
+    <p class="help" id="formats">PDF, JPG or PNG · Up to 5 MB per file</p>
+    <div class="form-grid">
+      {% for key, label in document_fields.items() %}
+        <div class="field">
+          <label for="{{ key }}">{{ label }}</label>
+          <input type="file" id="{{ key }}" name="{{ key }}" accept=".pdf,.jpg,.jpeg,.png" aria-describedby="formats">
+        </div>
+      {% endfor %}
+    </div>
+  </fieldset>
   <div class="actions">
     <button class="btn" type="submit">{{ icon('user-plus') }}<span>Add student</span></button>
   </div>
@@ -60,7 +79,19 @@
                 <strong>{{ s.full_name }}</strong>
               </span>
             </td>
-            <td>{{ s.username }}</td>
+            <td>{{ s.username }}
+                {% if s.nationality or s.sex or s.passport_number or s.phone_number or documents.get(s.id) %}
+                  <details class="student-info">
+                    <summary>Details</summary>
+                    {% for key, label in profile_fields.items() if s[key] %}
+                      <div><strong>{{ label }}</strong> {{ s[key] }}</div>
+                    {% endfor %}
+                    {% for doc in documents.get(s.id, []) %}
+                      <div><a href="{{ url_for('download_document', document_id=doc.id) }}">{{ doc.category }}{{ doc.extension }}</a></div>
+                    {% endfor %}
+                  </details>
+                {% endif %}
+              </td>
             <td class="nowrap">
               {% if days is none %}
                 <span class="muted">Not recorded</span>
@@ -110,7 +141,19 @@
                   <strong>{{ s.full_name }}</strong>
                 </span>
               </td>
-              <td>{{ s.username }}</td>
+              <td>{{ s.username }}
+                {% if s.nationality or s.sex or s.passport_number or s.phone_number or documents.get(s.id) %}
+                  <details class="student-info">
+                    <summary>Details</summary>
+                    {% for key, label in profile_fields.items() if s[key] %}
+                      <div><strong>{{ label }}</strong> {{ s[key] }}</div>
+                    {% endfor %}
+                    {% for doc in documents.get(s.id, []) %}
+                      <div><a href="{{ url_for('download_document', document_id=doc.id) }}">{{ doc.category }}{{ doc.extension }}</a></div>
+                    {% endfor %}
+                  </details>
+                {% endif %}
+              </td>
               <td class="nowrap">{{ s.graduated_on }}</td>
               <td>{{ s.request_count }}</td>
               <td class="right">

@@ -1,6 +1,7 @@
 import re
 import sqlite3
 from datetime import date, timedelta
+from io import BytesIO
 
 import pytest
 
@@ -451,3 +452,38 @@ def test_text_limit_reaches_both_forms(client):
     client.get("/logout")
     login(client, "staff")
     assert 'maxlength="1000"' in client.get("/staff/requests/3").get_data(as_text=True)
+
+
+def test_staff_documents_are_private(client):
+    login(client, "staff")
+    pdf = b"%PDF-1.4\n%%EOF"
+    files = {key: (BytesIO(pdf), "scan.pdf") for key in tracker.DOCUMENTS}
+    page = add_student(client, nationality="Bangladeshi", sex="Female", passport_number="AB123",
+                       phone_number="+88012345", **files)
+    assert all(value in page for value in ("Bangladeshi", "Female", "AB123", "+88012345"))
+    for index in range(1, 5):
+        assert client.get(f"/documents/{index}").data == pdf
+    login(client, "amina")
+    assert client.get("/documents/1").status_code == 404
+
+
+def test_request_evidence_access(client):
+    login(client, "amina")
+    path = "/student/requests/new"
+    data = {"type": "Study certificate", "email": "amina@example.org", "csrf_token": csrf_token(client, path)}
+    pdf = b"%PDF-1.4\n%%EOF"
+    assert client.post(path, data={**data, "supporting_file": (BytesIO(pdf), "proof.pdf")}).status_code == 302
+    assert b"amina@example.org" in client.get("/student/requests/5").data
+    assert client.get("/documents/1").data == pdf
+    login(client, "sara")
+    assert client.get("/documents/1").status_code == 404
+    login(client, "staff")
+    assert b"amina@example.org" in client.get("/staff/requests/5").data
+    assert client.get("/documents/1").data == pdf
+
+
+def test_invalid_document_prevents_creation(client):
+    login(client, "staff")
+    count = student_count()
+    assert "PDF, JPG or PNG" in add_student(client, passport=(BytesIO(b"invalid"), "fake.png"))
+    assert student_count() == count

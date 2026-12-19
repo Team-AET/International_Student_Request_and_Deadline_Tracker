@@ -10,9 +10,10 @@ import secrets
 import sqlite3
 from datetime import date, datetime, timedelta
 from functools import wraps
+from io import BytesIO
 from pathlib import Path
 
-from flask import Flask, abort, flash, g, redirect, render_template, request, session, url_for
+from flask import Flask, abort, flash, g, redirect, render_template, request, send_file, session, url_for
 from markupsafe import Markup, escape
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -38,6 +39,7 @@ CLOSED_ACCOUNT = "This account is closed because the student has graduated. Plea
 
 app = Flask(__name__)
 app.config.update(
+    MAX_CONTENT_LENGTH=21 * 1024 * 1024,
     DATABASE=os.environ.get("TRACKER_DB", str(BASE_DIR / "tracker.db")),
     # shortcut: a random key logs everyone out when the server restarts; set SECRET_KEY before real use
     SECRET_KEY=os.environ.get("SECRET_KEY") or secrets.token_hex(16),
@@ -86,6 +88,7 @@ def init_db():
     db = get_db()
     db.executescript((BASE_DIR / "schema.sql").read_text(encoding="utf-8"))
 
+    upgrade_db()
     today = date.today()
     users = [
         # username, full name, role, days until the permit expires (None for staff)
@@ -128,7 +131,63 @@ def upgrade_db():
         db.execute("ALTER TABLE users ADD COLUMN graduated_on TEXT")
     if "must_change_password" not in columns:
         db.execute("ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0")
+    for field in PROFILE:
+        if field not in columns:
+            db.execute(f"ALTER TABLE users ADD COLUMN {field} TEXT")
+    request_columns = {row["name"] for row in db.execute("PRAGMA table_info(requests)")}
+    if request_columns and "email" not in request_columns:
+        db.execute("ALTER TABLE requests ADD COLUMN email TEXT")
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS documents (
+            id INTEGER PRIMARY KEY,
+            student_id INTEGER REFERENCES users(id),
+            request_id INTEGER REFERENCES requests(id),
+            category TEXT NOT NULL,
+            extension TEXT NOT NULL,
+            content BLOB NOT NULL,
+            CHECK ((student_id IS NULL) != (request_id IS NULL))
+        )
+    """)
     db.commit()
+
+
+PROFILE = {"nationality": "Nationality", "sex": "Sex", "passport_number": "Passport number",
+           "phone_number": "Phone number"}
+DOCUMENTS = {"passport": "Passport", "residence_permit": "Residence permit",
+             "certificate": "Certificate", "other": "Other file"}
+app.jinja_env.globals.update(profile_fields=PROFILE, document_fields=DOCUMENTS)
+
+
+def read_uploads(categories):
+    uploads = []
+    for key, label in categories.items():
+        file = request.files.get(key)
+        if not file:
+            continue
+        ext = Path(file.filename).suffix.lower()
+        data = file.read(5 * 1024 * 1024 + 1)
+        if len(data) > 5 * 1024 * 1024:
+            return [], f"{label} exceeds 5 MB. Choose a smaller file and reselect your attachments."
+        valid = (
+            (ext == ".pdf" and data.startswith(b"%PDF-") and b"%%EOF" in data[-1024:])
+            or (ext in (".jpg", ".jpeg") and data.startswith(b"\xff\xd8\xff") and data.endswith(b"\xff\xd9"))
+            or (ext == ".png" and data.startswith(b"\x89PNG\r\n\x1a\n") and data.endswith(b"IEND\xaeB\x60\x82"))
+        )
+        if not valid:
+            return [], f"{label} must be a PDF, JPG or PNG. Please reselect your attachments."
+        uploads.append((label, ext, data))
+    return uploads, None
+
+
+def save_uploads(db, uploads, *, student_id=None, request_id=None):
+    db.executemany(
+        "INSERT INTO documents (student_id, request_id, category, extension, content) VALUES (?, ?, ?, ?, ?)",
+        [(student_id, request_id, *upload) for upload in uploads],
+    )
+
+
+def request_document(request_id):
+    return get_db().execute("SELECT id, extension FROM documents WHERE request_id = ?", (request_id,)).fetchone()
 
 
 # ---------- permit reminders ----------
@@ -294,21 +353,45 @@ def update_permit():
     return redirect(url_for("student_home"))
 
 
+@app.get("/documents/<int:document_id>")
+@login_required()
+def download_document(document_id):
+    row = get_db().execute(
+        "SELECT d.* FROM documents d LEFT JOIN requests r ON r.id = d.request_id "
+        "WHERE d.id = ? AND (? = 'staff' OR r.student_id = ?)",
+        (document_id, session["role"], session["user_id"]),
+    ).fetchone()
+    if row is None:
+        abort(404)
+    response = send_file(BytesIO(row["content"]), as_attachment=True,
+                         download_name=row["category"] + row["extension"], mimetype="application/octet-stream")
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
 @app.route("/student/requests/new", methods=["GET", "POST"])
 @login_required("student")
 def new_request():
     if request.method == "POST":
         req_type = request.form.get("type")
         note = request.form.get("note", "").strip()
-        if req_type not in REQUEST_TYPES or len(note) > MAX_TEXT:
+        email = request.form.get("email", "").strip()
+        uploads, error = read_uploads({"supporting_file": "Additional supporting file"})
+        if error:
+            flash(error, "error")
+        elif email and (len(email) > 254 or not re.fullmatch(r"[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+", email)):
+            flash("Enter a valid email address.", "error")
+        elif req_type not in REQUEST_TYPES or len(note) > MAX_TEXT:
             flash(f"Please choose a request type and keep the note to {MAX_TEXT} characters or fewer.", "error")
         else:
             db = get_db()
-            db.execute(
-                "INSERT INTO requests (student_id, type, note, status, created_at, updated_at) "
-                "VALUES (?, ?, ?, 'Submitted', ?, ?)",
-                (session["user_id"], req_type, note, now(), now()),
+            result = db.execute(
+                "INSERT INTO requests (student_id, type, note, status, created_at, updated_at, email) "
+                "VALUES (?, ?, ?, 'Submitted', ?, ?, ?)",
+                (session["user_id"], req_type, note, now(), now(), email),
             )
+            save_uploads(db, uploads, request_id=result.lastrowid)
             db.commit()
             flash("Request submitted.", "success")
             return redirect(url_for("student_home"))
@@ -323,7 +406,7 @@ def request_detail(request_id):
     ).fetchone()
     if row is None:
         abort(404)
-    return render_template("request_detail.html", r=row)
+    return render_template("request_detail.html", r=row, document=request_document(request_id))
 
 
 # ---------- staff pages ----------
@@ -397,25 +480,36 @@ def students():
             "permit_expiry": request.form.get("permit_expiry", "").strip(),
         }
         password = request.form.get("password", "")
-        error = new_student_error(db, form, password)
+        form.update({key: request.form.get(key, "").strip() for key in PROFILE})
+        uploads, error = read_uploads(DOCUMENTS)
+        error = new_student_error(db, form, password) or error
+        if any(len(form[key]) > 100 for key in PROFILE):
+            error = "Keep each student detail to 100 characters or fewer."
         if error:
             flash(error, "error")
         else:
-            db.execute(
-                "INSERT INTO users (username, password_hash, full_name, role, permit_expiry, must_change_password) "
-                "VALUES (?, ?, ?, 'student', ?, 1)",
-                (form["username"], generate_password_hash(password), form["full_name"], form["permit_expiry"] or None),
+            result = db.execute(
+                "INSERT INTO users (username, password_hash, full_name, role, permit_expiry, must_change_password, "
+                "nationality, sex, passport_number, phone_number) "
+                "VALUES (?, ?, ?, 'student', ?, 1, ?, ?, ?, ?)",
+                (form["username"], generate_password_hash(password), form["full_name"], form["permit_expiry"] or None,
+                 form["nationality"], form["sex"], form["passport_number"], form["phone_number"]),
             )
+            save_uploads(db, uploads, student_id=result.lastrowid)
             db.commit()
             flash(f"{form['full_name']} was added and can now log in as {form['username']}.", "success")
             return redirect(url_for("students"))
 
     all_students = db.execute(
-        "SELECT u.id, u.full_name, u.username, u.permit_expiry, u.graduated_on, COUNT(r.id) AS request_count "
+        "SELECT u.nationality, u.sex, u.passport_number, u.phone_number, "
+        "u.id, u.full_name, u.username, u.permit_expiry, u.graduated_on, COUNT(r.id) AS request_count "
         "FROM users u LEFT JOIN requests r ON r.student_id = u.id "
         "WHERE u.role = 'student' GROUP BY u.id ORDER BY u.full_name"
     ).fetchall()
-    return render_template("students.html", form=form,
+    documents = {}
+    for doc in db.execute("SELECT id, student_id, category, extension FROM documents WHERE student_id IS NOT NULL"):
+        documents.setdefault(doc["student_id"], []).append(doc)
+    return render_template("students.html", form=form, documents=documents,
                            current=[s for s in all_students if not s["graduated_on"]],
                            graduated=[s for s in all_students if s["graduated_on"]])
 
@@ -476,7 +570,7 @@ def manage_request(request_id):
             flash(f"Request #{request_id} updated.", "success")
             return redirect(url_for("staff_dashboard"))
     choices = [row["status"]] + NEXT_STATUSES[row["status"]]  # the current status, then the allowed next steps
-    return render_template("manage_request.html", r=row, statuses=choices)
+    return render_template("manage_request.html", r=row, statuses=choices, document=request_document(request_id))
 
 
 if __name__ == "__main__":

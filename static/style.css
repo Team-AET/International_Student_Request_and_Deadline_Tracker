@@ -236,3 +236,13 @@ tbody tr:hover { background: #f8fbff; }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
+
+.uploads { min-width: 0; margin: 24px 0 0; padding: 0; border: 0; }
+.uploads legend { font-weight: 600; padding: 0; }
+.form-grid .field { min-width: 0; }
+input[type=file] { padding: 6px; font-size: 0.875rem; }
+input::file-selector-button { background: var(--color-primary-soft); color: var(--color-primary);
+  border: 0; border-radius: 5px; padding: 8px; margin-right: 8px; cursor: pointer; }
+.student-info { margin-top: 4px; font-size: 0.875rem; overflow-wrap: anywhere; }
+.student-info summary { cursor: pointer; color: var(--color-primary); }
+.student-info div { margin-top: 6px; }

@@ -11,6 +11,11 @@
 
 <section class="card">
   <dl class="details">
+      {% if r.email %}<dt>Email address</dt><dd>{{ r.email }}</dd>{% endif %}
+      {% if document %}
+        <dt>Additional supporting file</dt>
+        <dd><a href="{{ url_for('download_document', document_id=document.id) }}">Download {{ document.extension[1:]|upper }}</a></dd>
+      {% endif %}
     <dt>Type</dt>
     <dd>{{ r.type }}</dd>
     <dt>Note</dt>
