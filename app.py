@@ -14,6 +14,7 @@ from datetime import date, datetime, timedelta
 from functools import lru_cache, wraps
 from io import BytesIO
 from pathlib import Path
+from threading import Lock
 
 import click
 from flask import Flask, abort, flash, g, redirect, render_template, request, send_file, session, url_for
@@ -50,6 +51,18 @@ DEMO_PASSWORD = "demo1234"  # sample accounts only, see README
 CLOSED_ACCOUNT = "This account is closed because the student has graduated. Please contact the SIE office."
 
 HOSTED_DEMO = os.getenv("VERCEL") == "1" and os.getenv("TRACKER_MODE") != "production"
+
+
+def signing_key():
+    if os.getenv("SECRET_KEY"):
+        return os.environ["SECRET_KEY"]
+    # All workers of a public demo share a build-specific key outside the CDN.
+    keyfile = BASE_DIR / "_demo_session.key"
+    if HOSTED_DEMO and keyfile.exists():
+        return keyfile.read_bytes()
+    return secrets.token_bytes(32)
+
+
 app = Flask(__name__)
 app.config.update(
     HOSTED_DEMO=HOSTED_DEMO,
@@ -60,7 +73,7 @@ app.config.update(
     MAX_CONTENT_LENGTH=(4 if HOSTED_DEMO else 21) * 1024 * 1024,
     DATABASE=os.environ.get("TRACKER_DB", str(BASE_DIR / "tracker.db")),
     # shortcut: a random key logs everyone out when the server restarts; set SECRET_KEY before real use
-    SECRET_KEY=os.environ.get("SECRET_KEY") or secrets.token_hex(16),
+    SECRET_KEY=signing_key(),
 )
 if app.config["PRODUCTION"] and (not os.getenv("SECRET_KEY") or not os.getenv("TRACKER_DB")):
     raise RuntimeError("Production requires a separate TRACKER_DB and SECRET_KEY")
@@ -97,6 +110,9 @@ def demo_seed():
         return g.db.serialize()
 
 
+_seed_lock = Lock()
+
+
 def demo_path():
     folder = Path(tempfile.gettempdir()) / "sie-portal-demo"
     folder.mkdir(exist_ok=True, mode=0o700)
@@ -106,7 +122,11 @@ def demo_path():
         if existing.is_file():
             existing.touch()
             return existing
-        session.clear()
+        # On a cold worker only the fixed demo accounts can resume a session.
+        # A newly created account could refer to another record in a fresh database.
+        if session.get("user_id", 0) > 5:
+            session.clear()
+            key = None
     cutoff = (datetime.now() - timedelta(minutes=45)).timestamp()
     for old in folder.glob("*.db"):
         try:
@@ -116,16 +136,20 @@ def demo_path():
             continue
     if sum(p.stat().st_size for p in folder.glob("*.db") if p.exists()) > 300 * 1024 * 1024:
         abort(503)
-    key = secrets.token_hex(16)
+    key = key if key and re.fullmatch("[0-9a-f]{32}", key) else secrets.token_hex(16)
     path = folder / (key + ".db")
-    path.write_bytes(demo_seed())
+    with _seed_lock:
+        if not path.exists():
+            with tempfile.NamedTemporaryFile(dir=folder, delete=False) as seed:
+                seed.write(demo_seed())
+            os.replace(seed.name, path)
     session["sandbox"] = key
     return path
 
 
 @app.before_request
 def prepare_demo():
-    if app.config["HOSTED_DEMO"] and request.endpoint != "static":
+    if app.config["HOSTED_DEMO"] and request.endpoint not in (None, "static"):
         g.demo_database = demo_path()
 
 

@@ -1,0 +1,9 @@
+{
+  "framework": "flask",
+  "buildCommand": "python build_demo.py",
+  "functions": {
+    "app.py": {
+      "includeFiles": "{templates/**,static/**,*.sql,_demo_session.key}"
+    }
+  }
+}

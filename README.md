@@ -1,5 +1,7 @@
 # International Student Request & Deadline Tracker
 
+[**Open the live student portal**](https://aet-student-portal.vercel.app/) · [Demo accounts](#live-demo)
+
 Prototype for the Software Project Management semester project, Zhengzhou University.
 
 
@@ -97,13 +99,25 @@ before restarting to use tracker.db again.
 
 ## Live Demo
 
+[Launch the Vercel demo](https://aet-student-portal.vercel.app/)
+
+| Portal | Username | Demo password |
+| --- | --- | --- |
+| Student | `amina` | `demo1234` |
+| Staff member | `staff` | `demo1234` |
+| Staff member (administrator) | `admin` | `demo1234` |
+
+To try a review, submit a request as Amina, then sign out and use the staff account in the same browser.
+
 On Vercel the Flask entry point uses temporary sample databases isolated by a signed browser cookie.
 Data can disappear on idle cleanup, restarts, redeployment or a change of worker. Use fictional data only.
 The hosted demo accepts submissions under 4 MB total and up to 12 MB of attachments per demo session.
 The sample admin is available only in hosted demo mode. A public demo must never use a real database.
-The GitHub Pages project page is available here.
 
-https://team-aet.github.io/International_Student_Request_and_Deadline_Tracker/
+The [GitHub Pages overview](https://team-aet.github.io/International_Student_Request_and_Deadline_Tracker/)
+links to the running app. Vercel builds from a separate private deployment copy. After merging future
+changes into Team-AET, sync that copy to publish the new version. The Vercel build copies static assets
+to the CDN and generates a private signing key for each demo deployment.
 
 ## Run it on Windows
 
