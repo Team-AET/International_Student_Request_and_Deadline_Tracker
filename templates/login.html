@@ -13,14 +13,26 @@
     </ul>
   </section>
   <form method="post" class="auth-form">
-    <h2>Log in</h2>
-    <p class="muted">Use your student or staff account.</p>
+    {% if not chosen %}
+    <h2>Choose your portal</h2>
+    <p class="muted">Select your account type to continue.</p>
+    <a class="role" href="?role=student">{{ icon('graduation-cap') }} <span>Student<small>Requests, documents and deadlines</small></span> &rarr;</a>
+    <a class="role" href="?role=staff">{{ icon('users') }} <span>Staff member<small>Student records and approvals</small></span> &rarr;</a>
+    {% else %}
+    <a class="back" href="/login">&larr; Change account type</a>
+    <h2>{{ 'Staff login' if chosen == 'staff' else 'Student login' }}</h2>
+    <input type="hidden" name="role" value="{{ chosen }}">
+    {% endif %}
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label for="username">Username</label>
+    {% if chosen %}
+    <label for="username">{{ 'Student ID or username' if chosen == 'student' else 'Username' }}</label>
     <input id="username" name="username" autocomplete="username" required autofocus>
     <label for="password">Password</label>
     <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <button type="button" class="reveal" onclick="const p=document.getElementById('password');p.type=p.type==='password'?'text':'password';this.textContent=p.type==='text'?'Hide password':'Show password'">Show password</button>
     <button class="btn btn-block" type="submit">Log in</button>
+    <details><summary>Forgot password?</summary>Contact the SIE office to verify your identity and request a reset.</details>
+    {% endif %}
   </form>
 </div>
 {% endblock %}

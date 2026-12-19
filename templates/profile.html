@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Student profile{% endblock %}
+{% block content %}
+<h1>{{ student.full_name }}</h1><p class="muted">{{ student.username }} · {{ student.student_number or 'No student ID' }}</p>
+<form method="post" class="card" enctype="multipart/form-data">
+  <h2>Student profile</h2>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <div class="form-grid">
+    {% if staff %}<label>Full name<input name="full_name" value="{{ student.full_name }}" required maxlength="100"></label>{% endif %}
+    {% for k,label in profile_fields.items() %}
+      <label>{{ label }}
+        <input name="{{ k }}" type="{{ 'date' if k.endswith(('_date','_expiry')) else 'email' if k == 'email' else 'text' }}"
+               value="{{ student[k] or '' }}" maxlength="100" {{ 'readonly' if k not in editable }}>
+      </label>
+    {% endfor %}
+  </div>
+  {% if staff %}
+    <h3>Upload new documents</h3><p>PDF, JPG or PNG · 5 MB per file. Previous versions are retained.</p>
+    <div class="form-grid">
+      {% for k,label in document_fields.items() %}<label>{{ label }}<input type="file" name="{{ k }}" accept=".pdf,.jpg,.jpeg,.png"></label>{% endfor %}
+    </div>
+  {% endif %}
+  <div class="actions"><button class="btn">Save profile</button></div>
+</form>
+{% if staff and not student.graduated_on %}
+<details class="card"><summary>Reset student password</summary>
+  <form method="post" action="/staff/reset/{{ student.id }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Temporary password<input type="password" autocomplete="new-password" name="temporary" required minlength="8" maxlength="128"></label>
+    <p>Verify identity first. This signs the student out and requires a new password at next login.</p>
+    <button class="btn">Reset password</button>
+  </form>
+</details>
+{% endif %}
+<section class="card"><h2>Documents</h2>
+  {% for d in docs %}
+    <article class="event">
+      <strong>{{ d.category }}</strong> · {{ d.uploaded or '' }} · {{ d.decision or 'Pending verification' }}
+      {% if d.reason %}<p>{{ d.reason }}</p>{% endif %}
+      {% if staff %}
+        <a href="/documents/{{ d.id }}">Download {{ d.extension }}</a>
+        <form method="post" action="/verify/{{ d.id }}" class="actions">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <label>Review comment<input name="reason" maxlength="500"></label>
+          <button name="decision" value="Verified" class="btn">Verify</button>
+          <button name="decision" value="Rejected" class="btn btn-secondary">Reject</button>
+        </form>
+      {% endif %}
+    </article>
+  {% else %}No documents on file.{% endfor %}
+</section>
+<section class="card"><h2>Request history</h2>
+  {% for r in rows %}<div class="line"><a href="{{ url_for('manage_request' if staff else 'request_detail',request_id=r.id) }}">REQ-{{ "%05d"|format(r.id) }} · {{ r.type }}</a>{{ status_pill(r.status) }}</div>
+  {% else %}No requests yet.{% endfor %}
+</section>
+{% endblock %}

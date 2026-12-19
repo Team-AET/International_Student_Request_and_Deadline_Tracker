@@ -1,0 +1,13 @@
+<div class="overview">
+  <section class="card"><h2>Request breakdown</h2>
+    {% for item in chart %}
+      <div class="bar"><span>{{ item.status }}</span><progress max="{{ chart|sum(attribute='n') }}" value="{{ item.n }}"></progress><strong>{{ item.n }}</strong></div>
+    {% else %}<p>No requests yet.</p>{% endfor %}
+  </section>
+  <section class="card"><h2><a href="/updates#dates">Deadlines</a></h2>
+    {% for day, label, n in due[:3] %}
+      <div class="line">{{ label }} <span class="badge {{ 'badge-danger' if n <= 7 else 'badge-warning' if n <= 60 else '' }}">{{ day }}</span></div>
+    {% else %}<p>No upcoming deadlines.</p>{% endfor %}
+    {% if news %}<a href="/updates#news">{{ icon('bell-ringing') }} {{ news[0].title }}</a>{% endif %}
+  </section>
+</div>

@@ -31,6 +31,7 @@
   </div>
 </div>
 
+{% include "_overview.html" %}
 <section class="card">
   <div class="card-head">
     <h2>{{ icon('calendar-blank') }}Permits expiring within {{ reminder_days }} days</h2>
@@ -57,7 +58,7 @@
   <div class="card-head">
     <h2>{{ icon('tray') }}All requests</h2>
   </div>
-  <form method="get" class="filters">
+  <form id="requests" method="get" class="filters">
     <div class="field">
       <label for="f-type">Type</label>
       <select id="f-type" name="type">
@@ -112,4 +113,9 @@
     </table>
   </div>
 </section>
+<section class="card" id="reports"><h2>Reports</h2><div class="actions">
+  <a class="btn btn-secondary" href="/staff/report/students">Students CSV</a>
+  <a class="btn btn-secondary" href="/staff/report/requests">Requests CSV</a>
+  <button class="btn btn-secondary" onclick="window.print()">Print / PDF</button>
+</div></section>
 {% endblock %}

@@ -487,3 +487,73 @@ def test_invalid_document_prevents_creation(client):
     count = student_count()
     assert "PDF, JPG or PNG" in add_student(client, passport=(BytesIO(b"invalid"), "fake.png"))
     assert student_count() == count
+
+
+def test_role_and_profile_permissions(client):
+    token = csrf_token(client, "/login?role=staff")
+    data = {"username": "amina", "password": tracker.DEMO_PASSWORD, "csrf_token": token, "role": "staff"}
+    assert b"Wrong username" in client.post("/login?role=staff", data=data).data
+    login(client, "staff")
+    uid = student_id("amina")
+    path = f"/profile/{uid}"
+    client.post(path, data={"csrf_token": csrf_token(client, path), "student_number": "ZZ123", "major": "Physics"})
+    assert b"ZZ123" in client.get("/staff/students?q=ZZ123").data
+    assert b"ZZ123" in client.get("/staff/report/students").data
+    assert b"Welcome, Amina" in login(client, "ZZ123").data
+    client.post(path, data={"csrf_token": csrf_token(client, path), "major": "Fake", "phone_number": "12345"})
+    page = client.get(path).data
+    assert b"Physics" in page and b"12345" in page
+    assert client.get("/staff/report/requests").status_code == 403
+    assert client.get(f"/profile/{student_id('sara')}").status_code == 404
+
+
+def test_document_cycle_and_alerts(client):
+    login(client, "staff")
+    staff_update(client, 1, "Documents required", "Attach proof")
+    token = csrf_token(client, "/updates")
+    client.post("/updates", data={"csrf_token": token, "action": "notice", "title": "Office hours", "body": "Open Monday"})
+    login(client, "amina")
+    assert b"Open Monday" in client.get("/updates").data
+    path = "/student/requests/1"
+    assert b"Attach proof" in client.get(path).data
+    data = {"csrf_token": csrf_token(client, path), "supporting_file": (BytesIO(b"%PDF-1.4\n%%EOF"), "proof.pdf")}
+    assert client.post("/student/respond/1", data=data).status_code == 302
+    assert request_row(1)["status"] == "In review"
+    assert b"Attach proof" in client.get(path).data
+    assert client.post("/updates", data={"csrf_token": data["csrf_token"], "action": "notice"}).status_code == 403
+
+
+def test_verification_and_migration(client):
+    login(client, "staff")
+    add_student(client, passport=(BytesIO(b"%PDF-1.4\n%%EOF"), "a.pdf"))
+    path = f"/profile/{student_id('lina')}"
+    data = {"csrf_token": csrf_token(client, path), "decision": "Verified"}
+    assert b"Verified" in client.post("/verify/1", data=data, follow_redirects=True).data
+    with tracker.app.app_context():
+        tracker.upgrade_db()
+        tracker.upgrade_db()
+        assert tracker.get_db().execute("SELECT COUNT(*) FROM history").fetchone()[0] == 4
+
+
+def test_staff_reset_forces_new_password(client):
+    login(client, "staff")
+    uid = student_id("amina")
+    data = {"csrf_token": csrf_token(client, f"/profile/{uid}"), "temporary": "anotherpass"}
+    assert client.post(f"/staff/reset/{uid}", data=data).status_code == 302
+    assert b"Please choose your own password" in login(client, "amina", "anotherpass").data
+
+
+def test_multiple_files_and_issued_document(client):
+    login(client, "amina")
+    path = "/student/requests/new"
+    files = [(BytesIO(b"%PDF-1.4\n%%EOF"), "proof.pdf") for _ in range(2)]
+    data = {"type": "Transcript", "csrf_token": csrf_token(client, path), "supporting_file": files}
+    assert client.post(path, data=data).status_code == 302
+    assert client.get("/student/requests/5").data.count(b"Download PDF") == 2
+    login(client, "staff")
+    path = "/staff/requests/1"
+    data = {"csrf_token": csrf_token(client, path), "status": "Approved",
+            "issued": (BytesIO(b"%PDF-1.4\n%%EOF"), "issued.pdf")}
+    assert client.post(path, data=data).status_code == 302
+    login(client, "amina")
+    assert b"Issued document" in client.get("/student/requests/1").data

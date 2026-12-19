@@ -15,10 +15,10 @@
     <h2>Details</h2>
     <dl class="details">
       {% if r.email %}<dt>Email address</dt><dd>{{ r.email }}</dd>{% endif %}
-      {% if document %}
-        <dt>Additional supporting file</dt>
-        <dd><a href="{{ url_for('download_document', document_id=document.id) }}">Download {{ document.extension[1:]|upper }}</a></dd>
-      {% endif %}
+      {% for document in attachments %}
+        <dt>{{ document.category }}</dt>
+        <dd><a href="{{ url_for('download_document', document_id=document.id) }}">Download {{ document.extension[1:]|upper }}</a> {{ document.uploaded or "" }}</dd>
+      {% endfor %}
       <dt>Student</dt>
       <dd>{{ r.full_name }}{% if r.graduated_on %}<span class="tag">{{ icon('graduation-cap') }}Graduated {{ r.graduated_on }}</span>{% endif %}</dd>
       <dt>Type</dt><dd>{{ r.type }}</dd>
@@ -29,7 +29,7 @@
     </dl>
   </section>
 
-  <form method="post" class="card">
+  <form method="post" enctype="multipart/form-data" class="card">
     <h2>Update request</h2>
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label for="status">Status</label>
@@ -40,10 +40,12 @@
     <textarea id="staff_comment" name="staff_comment" rows="4" maxlength="{{ max_text }}"
               aria-describedby="comment-help">{{ r.staff_comment }}</textarea>
     <p id="comment-help" class="help">The student sees this comment next to the request. A reason is required when you reject.</p>
+    <label>Issued document (optional, after approval)<input type="file" name="issued" accept=".pdf,.png,.jpg,.jpeg"></label>
     <div class="actions">
       <button class="btn" type="submit">{{ icon('check-circle') }}<span>Save changes</span></button>
       <a class="btn btn-secondary" href="{{ url_for('staff_dashboard') }}">Cancel</a>
     </div>
   </form>
 </div>
+{% include "_timeline.html" %}
 {% endblock %}

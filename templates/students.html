@@ -38,7 +38,7 @@
     {% for key, label in profile_fields.items() %}
       <div class="field">
         <label for="{{ key }}">{{ label }} <span class="optional">(optional)</span></label>
-        <input id="{{ key }}" name="{{ key }}" type="{{ 'tel' if key == 'phone_number' else 'text' }}"
+        <input id="{{ key }}" name="{{ key }}" type="{{ 'date' if key.endswith(('_expiry','_date')) else 'email' if key == 'email' else 'tel' if key == 'phone_number' else 'text' }}"
                maxlength="100" value="{{ form[key] }}">
       </div>
     {% endfor %}
@@ -60,6 +60,11 @@
   </div>
 </form>
 
+<form class="card filters" method="get">
+  <div class="field"><label for="q">Search students</label>
+  <input id="q" name="q" placeholder="Name, ID, department, nationality or passport" value="{{ request.args.get('q','') }}"></div>
+  <button class="btn">Search</button><a href="/staff/students">Clear</a>
+</form>
 <section class="card">
   <div class="card-head">
     <h2>{{ icon('users') }}Current students</h2>
@@ -79,7 +84,7 @@
                 <strong>{{ s.full_name }}</strong>
               </span>
             </td>
-            <td>{{ s.username }}
+            <td><a href="/profile/{{ s.id }}">{{ s.username }}</a><br>{{ s.student_number or '' }}
                 {% if s.nationality or s.sex or s.passport_number or s.phone_number or documents.get(s.id) %}
                   <details class="student-info">
                     <summary>Details</summary>
@@ -141,7 +146,7 @@
                   <strong>{{ s.full_name }}</strong>
                 </span>
               </td>
-              <td>{{ s.username }}
+              <td><a href="/profile/{{ s.id }}">{{ s.username }}</a><br>{{ s.student_number or '' }}
                 {% if s.nationality or s.sex or s.passport_number or s.phone_number or documents.get(s.id) %}
                   <details class="student-info">
                     <summary>Details</summary>

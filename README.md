@@ -11,23 +11,40 @@ Prototype for the Software Project Management semester project, Zhengzhou Univer
 | MD Tariq Uz Zaman [![GitHub](https://shields.io)](https://github.com/TARIQ8099) | Business Analyst and Developer | Requirements and the code of this app |
 | MD Abir Ahmmed [![GitHub](https://shields.io)](https://github.com/devbyabir) | Design and Documentation Lead | UML diagrams, mock-ups, report and slides |
 
-## What it does
+## Portal features
 
-- Students log in, submit requests to the School of International Education (SIE) and follow their status.
-  Request types: residence permit renewal, study certificate, leave or travel approval.
-- SIE staff see all requests on one dashboard, filter them by type and status, change the status
-  (Submitted, In review, Approved, Rejected, Ready for pickup) and leave a comment for the student.
-- SIE staff add new students on the Students page (full name, username, starting password and an
-  optional permit expiry date) and see every student's permit date and number of requests.
-- When a student finishes their studies, staff click "Mark as graduated". The student can no longer log in
-  and leaves the active lists, dashboard counts and permit warnings, but their old requests stay in the
-  records (Dashboard, Students filter: Graduated). "Restore" reopens the account if needed.
-- Every user can change their password, so students replace the starting password after their first login.
-- Students save their residence permit expiry date. From 60 days before expiry, the student sees a
-  warning with the extension deadline, and the student appears on the staff dashboard. The deadline is
-  30 days before expiry (Exit and Entry Administration Law of the PRC, Article 32).
+Choose Student or Staff on the login page. A student can sign in with a username or assigned student ID.
+Staff can search for a student by name, username, ID, passport, department or nationality. Select the
+username to edit the profile, verify documents, reset a password or review that student's requests.
+Students can edit their own email and phone and see document decisions. Profile attachments are staff-only.
 
-All data is made up. The app does not connect to any university system.
+A request accepts up to four PDF, PNG or JPEG files, each up to 5 MB. The requesting student and staff can
+download request attachments. Staff can request corrections during review, issue a document after approval,
+and mark a collected request complete. Students can cancel submitted requests or respond to a request for
+documents. The history starts with the last known state for records created before the portal upgrade.
+
+The bell opens notifications. Staff can publish announcements and shared deadlines there. The dashboard
+highlights deadlines within 60 days and overdue items. Reports include CSV downloads and browser printing.
+The language control translates common interface labels into Chinese. Some messages remain in English.
+
+## Local data and rollback
+
+Use sample data only. The SQLite database contains uploaded documents and is not encrypted by the app.
+File signature checks do not scan for malware. No emails are sent. Never commit database files or exports.
+
+Starting the portal with Python upgrades the configured database automatically. Back up the database
+before upgrading. To revisit the earlier version locally, stop the server and switch to the saved branch
+with a clean working tree. Use a separate copy of your pre-upgrade database to keep newer data intact.
+
+```powershell
+git switch feature/student-documents
+# Set TRACKER_DB to a working copy of the backup, or use a new demo database.
+$env:TRACKER_DB = "previous-demo.db"
+.\.venv\Scripts\python.exe app.py
+```
+
+Stop the server, switch back to feature/university-portal and remove the temporary TRACKER_DB override
+before restarting to use tracker.db again.
 
 ## Live Demo
 https://team-aet.github.io/International_Student_Request_and_Deadline_Tracker/
