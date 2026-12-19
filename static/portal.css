@@ -1,0 +1,105 @@
+:root {
+  --color-primary: #1653ae;
+  --color-foreground: #132e52;
+  --color-background: #f3f6fa;
+  --color-border: #ced9e6;
+  --color-border-soft: #e1e8f1;
+  --shadow: 0 4px 15px #182f5008;
+}
+.guest { background: radial-gradient(ellipse at top right,#d5e7ff,transparent 60%),#f4f7fb; min-height:100vh }
+.guest main { margin-top:clamp(32px,10vh,140px) }
+.auth { border-radius:22px; box-shadow:0 20px 70px #173c701a }
+.auth-panel { background:linear-gradient(140deg,#10294b,#144a87 78%,#126777); position:relative; overflow:hidden }
+.auth-panel::after { content:""; position:absolute; bottom:-210px; right:-170px; width:330px; height:330px; border:1px solid #ffffff40; border-radius:50%; box-shadow:0 0 0 30px #ffffff08,0 0 0 65px #ffffff08; pointer-events:none }
+.auth-panel h1 { font-size:clamp(24px,3vw,34px); letter-spacing:-.7px }
+.auth-form { align-self:center }
+.role { display:flex; gap:16px; padding:20px 16px; align-items:center; border:1px solid var(--color-border); border-radius:14px; margin-top:20px; text-decoration:none; font:600 17px var(--font-heading) }
+.role small { display:block; margin-top:5px; font:400 15px var(--font-body); color:var(--color-muted-foreground) }
+.role span { flex:1 }
+.role .icon { width:42px; height:42px; background:var(--color-primary-soft); padding:9px; border-radius:12px }
+.role:hover { border-color:var(--color-primary); background:var(--color-background) }
+.auth-form details, .reveal { margin-top:14px; color:var(--color-primary); font-size:15px }
+summary,button { cursor:pointer }
+.reveal,.tools button { background:none; border:none; font:inherit; color:var(--color-primary) }
+.tools,.bell { display:flex; gap:6px; align-items:center; margin-left:auto }
+.tools button,.bell { padding:6px 10px; border:1px solid var(--color-border-soft); border-radius:9px; text-decoration:none }
+.overview { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px }
+.bar,.line { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:8px 0; overflow-wrap:anywhere }
+.bar span { flex:1 }
+.bar progress { width:45%; height:13px; accent-color:#147b86 }
+.line { border-top:1px solid var(--color-border-soft); flex-wrap:wrap }
+.event { padding:12px 18px; border-left:3px solid var(--color-primary-soft); margin-top:12px; overflow-wrap:anywhere }
+.event p { margin-top:6px; white-space:pre-wrap }
+.event small { color:var(--color-muted-foreground) }
+input[readonly] { background:var(--color-muted) }
+.form-grid label { min-width:0 }
+.form-grid { grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr)) }
+.mainnav { flex-wrap:wrap }
+.mainnav a { font-size:15px }
+@media(min-width:1050px) {
+  .signed { padding-left:222px }
+  .signed .brand,.signed .mainnav { position:fixed; left:0; width:222px; background:#102c50; color:white; z-index:3 }
+  .signed .brand { top:0; height:116px; padding:20px; border-bottom:1px solid #ffffff1c }
+  .signed .brand small { display:none }
+  .signed .brand strong { font-size:15px }
+  .signed .mainnav { top:116px; bottom:0; padding:24px 14px; flex-flow:column; overflow:auto; gap:8px }
+  .signed .mainnav a { color:#d1def1; padding:12px 14px; gap:12px; font-size:16px }
+  .signed .mainnav a:hover,.signed .mainnav a[aria-current] { color:white; background:#225695 }
+  main { max-width:1240px; padding:0 32px }
+}
+@media(max-width:1049px) {
+  .mainnav { order:5; width:100%; gap:2px }
+  .mainnav a { padding:0 9px }
+}
+@media(max-width:780px) {
+  .overview { display:block }
+  .topbar { padding:12px }
+  .brand-text small { display:none }
+  .brand-text strong { font-size:14px }
+  .auth-form { padding:24px 18px }
+  .card { padding:16px }
+}
+html.dark { color-scheme:dark; --color-background:#101b2b; --color-card:#17283f; --color-text:#e4eef9;
+  --color-foreground:#eef5ff; --color-muted:#223958; --color-primary-soft:#25476c; --color-primary:#9bcaff;
+  --color-muted-foreground:#b6c8de; --color-border:#44607f; --color-border-soft:#324966 }
+.dark .guest { background:#101b2b }
+.dark .btn:not(.btn-secondary,.btn-ghost),.dark .logo { background:#1757ae; color:white }
+.dark input,.dark select,.dark textarea,.dark .auth { background:var(--color-card); color:var(--color-text) }
+@media print {
+  .signed { padding:0 }
+  .topbar,form,#reports,footer { display:none }
+  .table-wrap { overflow:visible }
+}
+
+@media(min-width:1050px) {
+  .stats { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:12px }
+  .stat { padding:14px; gap:9px }
+}
+@media(min-width:1050px) and (max-width:1340px) {
+  .stat { flex-direction:column; align-items:flex-start }
+}
+
+.calendar { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); margin:18px 0; gap:3px }
+.calendar strong { text-align:center; color:var(--color-muted-foreground); padding:10px 0 }
+.day { min-height:100px; padding:8px; border-radius:7px; border:1px solid var(--color-border-soft); overflow-wrap:anywhere }
+.day a { font-weight:bold; display:block; text-decoration:none }
+.day b { float:right; background:var(--color-primary-soft); padding:0 6px; border-radius:12px }
+.day small { display:block; padding:4px; margin-top:4px; background:var(--color-muted); border-radius:4px }
+.day small.urgent { color:#902626; background:#ffe8e8 }
+.today { outline:2px solid var(--color-primary) }
+.outside { background:var(--color-background); color:var(--color-muted-foreground) }
+.line:target { background:var(--color-primary-soft) }
+.exports { display:flex; gap:14px }
+.opt { display:flex; align-items:center; gap:10px }
+.opt input { width:20px }
+@media(max-width:760px) {
+ .day { min-height:48px; padding:4px; font-size:14px }
+ .day small { display:none }
+ .day b { display:block; float:none; width:fit-content }
+ .calendar { gap:2px; font-size:13px }
+}
+
+/* Keep the reusable symbol sheet outside the page layout under a strict CSP. */
+body > svg { display:none }
+.actions button:disabled { opacity:.5; cursor:default }
+.demo-notice { text-align:center; padding:10px 16px; background:var(--color-primary-soft); color:var(--color-foreground) }

@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Calendar{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Calendar</h1><p class="muted">Document expiry dates and shared deadlines</p></div>
+<a href="/updates#dates" class="btn btn-secondary">Deadline list</a></div>
+<section class="card">
+<div class="page-head"><h2>{{ first.strftime('%Y · %m') }}</h2>
+<div class="actions"><a class="btn btn-secondary" href="?month={{ prev }}">Previous</a>
+<a class="btn" href="/calendar">Today</a><a class="btn btn-secondary" href="?month={{ following }}">Next</a></div></div>
+<form method="get" class="inline-form"><label>Month<input type="month" name="month" required value="{{ first.strftime('%Y-%m') }}"></label><button class="btn btn-secondary">Go</button></form>
+<div class="calendar">
+{% for label in ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'] %}<strong>{{ label }}</strong>{% endfor %}
+{% for week in weeks %}{% for day in week %}
+{% set entries=events.get(day.isoformat(),[]) %}
+<div class="day {{ 'outside' if day.month != first.month }} {{ 'today' if day==today }}">
+  {% if entries %}<a href="#day-{{ day }}">{{ day.day }} <b>{{ entries|length }}</b></a>{% else %}{{ day.day }}{% endif %}
+  {% for label,n in entries[:2] %}<small class="{{ 'urgent' if n<=7 }}">{{ label }}</small>{% endfor %}
+</div>
+{% endfor %}{% endfor %}
+</div>
+{% for day,entries in events|dictsort if weeks[0][0].isoformat() <= day <= weeks[-1][-1].isoformat() %}
+<div class="line" id="day-{{ day }}"><strong>{{ day }}</strong><div>{% for label,n in entries %}<p>{{ label }}</p>{% endfor %}</div></div>
+{% else %}<p>No deadlines on this calendar.</p>{% endfor %}
+</section>
+{% endblock %}

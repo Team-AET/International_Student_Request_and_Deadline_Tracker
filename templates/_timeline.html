@@ -1,0 +1,19 @@
+<section class="card">
+  <h2>Request history · REQ-{{ "%05d"|format(r.id) }}</h2>
+  {% for event in timeline(r.id) %}
+    <div class="event">{{ status_pill(event.status) }} <small>{{ event.created }} · {{ event.actor }}</small>
+      {% if event.note %}<p><span translate="no">{{ event.note }}</span></p>{% endif %}
+    </div>
+  {% endfor %}
+  {% if session.role == 'student' and r.status in ('Documents required','Submitted') %}
+    <form method="post" enctype="multipart/form-data" action="/student/respond/{{ r.id }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      {% if r.status == 'Documents required' %}
+        <label>Additional supporting file<input type="file" required multiple name="supporting_file" accept=".pdf,.jpg,.jpeg,.png"></label>
+        <label>Note<textarea name="note" maxlength="1000"></textarea></label>
+        <button class="btn" name="action" value="send">Resubmit</button>
+      {% endif %}
+      <button class="btn btn-secondary" name="action" value="cancel" formnovalidate data-confirm="Cancel this request?">Cancel request</button>
+    </form>
+  {% endif %}
+</section>

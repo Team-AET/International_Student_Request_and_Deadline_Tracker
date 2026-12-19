@@ -11,10 +11,15 @@
 
 <section class="card">
   <dl class="details">
+      {% if r.email %}<dt>Email address</dt><dd>{{ r.email }}</dd>{% endif %}
+      {% for document in attachments %}
+        <dt>{{ document.category }}</dt>
+        <dd><a href="{{ url_for('download_document', document_id=document.id) }}">Download {{ document.extension[1:]|upper }}</a> {{ document.uploaded or "" }}</dd>
+      {% endfor %}
     <dt>Type</dt>
     <dd>{{ r.type }}</dd>
     <dt>Note</dt>
-    <dd>{{ r.note or '-' }}</dd>
+    <dd><span translate="no">{{ r.note or '-' }}</span></dd>
     <dt>Status</dt>
     <dd>{{ status_pill(r.status) }}</dd>
     <dt>Staff comment</dt>
@@ -25,4 +30,5 @@
     <dd>{{ r.updated_at }}</dd>
   </dl>
 </section>
+{% include "_timeline.html" %}
 {% endblock %}

@@ -6,8 +6,9 @@
   <title>{% block title %}{% endblock %} | SIE Request &amp; Deadline Tracker</title>
   <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <link rel="stylesheet" href="/static/portal.css">
 </head>
-<body>
+<body class="{{ 'signed' if session.user_id else 'guest' }}">
   {% include "_icons.html" %}
   <a class="skip-link" href="#content">Skip to main content</a>
   <header class="topbar">
@@ -18,6 +19,7 @@
         <small>School of International Education</small>
       </span>
     </a>
+    <div class="tools"><button id="lang" type="button">中文</button><button id="theme" type="button" aria-label="Toggle dark mode">◐</button></div>
     {% if session.user_id %}
       <nav class="mainnav" aria-label="Main">
         {% if session.role == 'staff' %}
@@ -26,18 +28,36 @@
         {% else %}
           <a href="{{ url_for('student_home') }}" {% if request.endpoint in ('student_home', 'new_request', 'request_detail') %}aria-current="page"{% endif %}>{{ icon('tray') }}<span>My requests</span></a>
         {% endif %}
+        {% if session.role == 'student' %}
+          <a href="/profile/{{ session.user_id }}">{{ icon('identification-card') }}<span>My profile</span></a>
+          <a href="/student/requests/new">{{ icon('plus') }}<span>New request</span></a>
+        {% else %}
+          <a href="/staff#requests">{{ icon('tray') }}<span>Requests</span></a>
+          <a href="/staff#reports">{{ icon('file-text') }}<span>Reports</span></a>
+        {% endif %}
+        {% if session.admin %}<a href="/admin">{{ icon('key') }}<span>Administration</span></a>{% endif %}
+        <a href="/calendar">{{ icon('calendar-blank') }}<span>Calendar</span></a>
+        <a href="/preferences">{{ icon('bell-ringing') }}<span>Email preferences</span></a>
+        <a href="/updates#dates">{{ icon('clock') }}<span>Deadlines</span></a>
+        <a href="/updates#news">{{ icon('paper-plane-tilt') }}<span>Announcements</span></a>
       </nav>
       <div class="account">
+        <a class="bell" href="/updates" aria-label="Notifications">{{ icon('bell-ringing') }} {{ unread }}</a>
         <span class="avatar" aria-hidden="true">{{ session.name.split()|map('first')|join }}</span>
         <span class="who">
-          <strong>{{ session.name }}</strong>
-          <small>{{ 'SIE office staff' if session.role == 'staff' else 'Student' }}</small>
+          <strong><span translate="no">{{ session.name }}</span></strong>
+          <small>{{ 'Administrator' if session.admin else 'SIE office staff' if session.role == 'staff' else 'Student' }}</small>
         </span>
         <a class="btn btn-ghost" href="{{ url_for('change_password') }}" title="Change password">{{ icon('key') }}<span>Password</span></a>
         <a class="btn btn-ghost" href="{{ url_for('logout') }}" title="Log out">{{ icon('sign-out') }}<span>Log out</span></a>
       </div>
     {% endif %}
   </header>
+  {% if config.HOSTED_DEMO %}
+    <div class="demo-notice">Temporary demo · Use fictional data only · Changes may reset · 4 MB total per submission
+      {% if not session.user_id %}<br>Student <b>amina</b> · Staff <b>staff</b> · Admin <b>admin</b> via Staff · Password <b>demo1234</b>{% endif %}
+    </div>
+  {% endif %}
   <main id="content">
     {% for category, message in get_flashed_messages(with_categories=true) %}
       <p class="flash flash-{{ category }}" role="status">
@@ -46,6 +66,7 @@
     {% endfor %}
     {% block content %}{% endblock %}
   </main>
-  <footer>Software Project Management prototype, Zhengzhou University. Sample data only.</footer>
+  {% if not config.PRODUCTION %}<footer>Software Project Management prototype, Zhengzhou University. Sample data only.</footer>{% endif %}
+  <script src="/static/portal.js"></script>
 </body>
 </html>

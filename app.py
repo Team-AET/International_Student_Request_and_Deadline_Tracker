@@ -4,25 +4,38 @@ A small web portal for the School of International Education (SIE). Students sub
 requests and follow their status, staff manage all requests from one dashboard, and
 both see a warning when a residence permit is close to expiry.
 """
+import calendar
 import os
 import re
 import secrets
 import sqlite3
+import tempfile
 from datetime import date, datetime, timedelta
-from functools import wraps
+from functools import lru_cache, wraps
+from io import BytesIO
 from pathlib import Path
 
-from flask import Flask, abort, flash, g, redirect, render_template, request, session, url_for
+import click
+from flask import Flask, abort, flash, g, redirect, render_template, request, send_file, session, url_for
 from markupsafe import Markup, escape
 from werkzeug.security import check_password_hash, generate_password_hash
 
+from reports import REPORTS, export
+from services import queue_reminders, register_commands, valid_document
+
 BASE_DIR = Path(__file__).resolve().parent
 REQUEST_TYPES = ["Residence permit renewal", "Study certificate", "Leave or travel approval"]
+REQUEST_TYPES += ["Transcript", "Visa support letter", "Scholarship certificate", "Dormitory request",
+                  "Passport update", "Internship approval", "Graduation certificate", "Other"]
 STATUSES = ["Submitted", "In review", "Approved", "Rejected", "Ready for pickup"]
 # A request moves forward one step at a time; Rejected and Ready for pickup are final.
 # Saving a comment without changing the status is always allowed.
 NEXT_STATUSES = {"Submitted": ["In review"], "In review": ["Approved", "Rejected"],
                  "Approved": ["Ready for pickup"], "Rejected": [], "Ready for pickup": []}
+STATUSES += ["Documents required", "Cancelled", "Completed"]
+NEXT_STATUSES["In review"].append("Documents required")
+NEXT_STATUSES["Ready for pickup"] = ["Completed"]
+NEXT_STATUSES.update({"Documents required": [], "Cancelled": [], "Completed": []})
 STATUS_ICONS = {"Submitted": "paper-plane-tilt", "In review": "hourglass-medium", "Approved": "check-circle",
                 "Rejected": "x-circle", "Ready for pickup": "package"}
 STUDENT_GROUPS = {"current": "u.graduated_on IS NULL", "graduated": "u.graduated_on IS NOT NULL", "all": "1 = 1"}
@@ -36,12 +49,21 @@ USERNAME_PATTERN = re.compile(r"[a-z0-9._-]{3,30}")
 DEMO_PASSWORD = "demo1234"  # sample accounts only, see README
 CLOSED_ACCOUNT = "This account is closed because the student has graduated. Please contact the SIE office."
 
+HOSTED_DEMO = os.getenv("VERCEL") == "1" and os.getenv("TRACKER_MODE") != "production"
 app = Flask(__name__)
 app.config.update(
+    HOSTED_DEMO=HOSTED_DEMO,
+    PRODUCTION=os.getenv("TRACKER_MODE") == "production",
+    SESSION_COOKIE_SECURE=HOSTED_DEMO or os.getenv("TRACKER_MODE") == "production",
+    SESSION_COOKIE_SAMESITE="Lax",
+    PERMANENT_SESSION_LIFETIME=timedelta(minutes=30),
+    MAX_CONTENT_LENGTH=(4 if HOSTED_DEMO else 21) * 1024 * 1024,
     DATABASE=os.environ.get("TRACKER_DB", str(BASE_DIR / "tracker.db")),
     # shortcut: a random key logs everyone out when the server restarts; set SECRET_KEY before real use
     SECRET_KEY=os.environ.get("SECRET_KEY") or secrets.token_hex(16),
 )
+if app.config["PRODUCTION"] and (not os.getenv("SECRET_KEY") or not os.getenv("TRACKER_DB")):
+    raise RuntimeError("Production requires a separate TRACKER_DB and SECRET_KEY")
 app.jinja_env.globals.update(reminder_days=REMINDER_DAYS, apply_before_days=APPLY_BEFORE_DAYS,
                              min_password=MIN_PASSWORD, max_password=MAX_PASSWORD, max_text=MAX_TEXT)
 
@@ -62,11 +84,65 @@ def status_pill(status):
 
 # ---------- database ----------
 
+@lru_cache(maxsize=1)
+def demo_seed():
+    """Create the sample database once per worker without reading a local tracker.db."""
+    with app.app_context():
+        g.db = sqlite3.connect(":memory:")
+        g.db.row_factory = sqlite3.Row
+        init_db()
+        g.db.execute("INSERT INTO users(username,password_hash,full_name,role,is_admin) "
+                     "SELECT 'admin',password_hash,'Demo Administrator','staff',1 FROM users WHERE username='staff'")
+        g.db.commit()
+        return g.db.serialize()
+
+
+def demo_path():
+    folder = Path(tempfile.gettempdir()) / "sie-portal-demo"
+    folder.mkdir(exist_ok=True, mode=0o700)
+    key = session.get("sandbox")
+    if key and re.fullmatch("[0-9a-f]{32}", key):
+        existing = folder / (key + ".db")
+        if existing.is_file():
+            existing.touch()
+            return existing
+        session.clear()
+    cutoff = (datetime.now() - timedelta(minutes=45)).timestamp()
+    for old in folder.glob("*.db"):
+        try:
+            if old.stat().st_mtime < cutoff:
+                old.unlink()
+        except OSError:
+            continue
+    if sum(p.stat().st_size for p in folder.glob("*.db") if p.exists()) > 300 * 1024 * 1024:
+        abort(503)
+    key = secrets.token_hex(16)
+    path = folder / (key + ".db")
+    path.write_bytes(demo_seed())
+    session["sandbox"] = key
+    return path
+
+
+@app.before_request
+def prepare_demo():
+    if app.config["HOSTED_DEMO"] and request.endpoint != "static":
+        g.demo_database = demo_path()
+
+
+def clear_login():
+    sandbox = session.get("sandbox")
+    session.clear()
+    if sandbox and app.config["HOSTED_DEMO"]:
+        session["sandbox"] = sandbox
+
+
 def get_db():
     if "db" not in g:
-        g.db = sqlite3.connect(app.config["DATABASE"])
+        g.db = sqlite3.connect(g.get("demo_database", app.config["DATABASE"]))
         g.db.row_factory = sqlite3.Row
         g.db.execute("PRAGMA foreign_keys = ON")
+        if app.config["HOSTED_DEMO"]:
+            g.db.execute("PRAGMA max_page_count=4096")
     return g.db
 
 
@@ -84,8 +160,13 @@ def now():
 def init_db():
     """Create the tables and fill them with made-up sample data."""
     db = get_db()
+    for table in ("mail_queue", "reminders", "audit", "alerts", "history", "notices", "deadlines", "attempts"):
+        db.execute(f"DROP TABLE IF EXISTS {table}")
     db.executescript((BASE_DIR / "schema.sql").read_text(encoding="utf-8"))
 
+    upgrade_db()
+    if app.config.get("PRODUCTION"):
+        return
     today = date.today()
     users = [
         # username, full name, role, days until the permit expires (None for staff)
@@ -117,6 +198,7 @@ def init_db():
             "VALUES (?, ?, ?, ?, ?, ?, ?)",
             (ids[username], req_type, note, status, comment, now(), now()),
         )
+    seed_history(db)
     db.commit()
 
 
@@ -128,7 +210,95 @@ def upgrade_db():
         db.execute("ALTER TABLE users ADD COLUMN graduated_on TEXT")
     if "must_change_password" not in columns:
         db.execute("ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0")
+    if "session_version" not in columns:
+        db.execute("ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 0")
+    for field in ("is_admin", "suspended", "email_enabled"):
+        if field not in columns:
+            db.execute(f"ALTER TABLE users ADD COLUMN {field} INTEGER NOT NULL DEFAULT 0")
+    for field in PROFILE:
+        if field not in columns:
+            db.execute(f"ALTER TABLE users ADD COLUMN {field} TEXT")
+    request_columns = {row["name"] for row in db.execute("PRAGMA table_info(requests)")}
+    if request_columns and "email" not in request_columns:
+        db.execute("ALTER TABLE requests ADD COLUMN email TEXT")
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS documents (
+            id INTEGER PRIMARY KEY,
+            student_id INTEGER REFERENCES users(id),
+            request_id INTEGER REFERENCES requests(id),
+            category TEXT NOT NULL,
+            extension TEXT NOT NULL,
+            content BLOB NOT NULL,
+            CHECK ((student_id IS NULL) != (request_id IS NULL))
+        )
+    """)
+    doc_columns = {row["name"] for row in db.execute("PRAGMA table_info(documents)")}
+    for key in ("decision", "reason", "uploaded"):
+        if key not in doc_columns:
+            db.execute(f"ALTER TABLE documents ADD COLUMN {key} TEXT")
+    db.executescript((BASE_DIR / "portal.sql").read_text(encoding="utf-8"))
+    if request_columns:
+        seed_history(db)
     db.commit()
+
+
+def seed_history(db):
+    db.execute("""
+        INSERT INTO history(request_id, status, note, actor, created)
+        SELECT id, status, staff_comment, 'Previous record', updated_at FROM requests r
+        WHERE NOT EXISTS (SELECT 1 FROM history WHERE request_id=r.id)
+    """)
+
+
+PROFILE = {"nationality": "Nationality", "sex": "Sex", "passport_number": "Passport number",
+           "phone_number": "Phone number"}
+PROFILE.update(student_number="Student ID", email="Email address", birth_date="Date of birth",
+               department="Department", major="Major", degree="Degree level", admission_year="Admission year",
+               graduation_date="Expected graduation", dormitory="Dormitory / room", passport_expiry="Passport expiry",
+               visa_expiry="Visa expiry", insurance_expiry="Insurance expiry")
+DOCUMENTS = {"passport": "Passport", "residence_permit": "Residence permit",
+             "certificate": "Certificate", "other": "Other file"}
+app.jinja_env.globals.update(profile_fields=PROFILE, document_fields=DOCUMENTS)
+
+
+def read_uploads(categories):
+    uploads = []
+    for key, label in categories.items():
+        files = request.files.getlist(key)
+        limit = 4 if key == "supporting_file" else 1
+        if len(files) > limit:
+            return [], f"Select up to {limit} files for {label}."
+        for file in files:
+            if not file:
+                continue
+            ext = Path(file.filename).suffix.lower()
+            data = file.read(5 * 1024 * 1024 + 1)
+            if len(data) > 5 * 1024 * 1024:
+                return [], f"{label} exceeds 5 MB. Choose a smaller file and reselect your attachments."
+            valid = (
+                (ext == ".pdf" and data.startswith(b"%PDF-") and b"%%EOF" in data[-1024:])
+                or (ext in (".jpg", ".jpeg") and data.startswith(b"\xff\xd8\xff") and data.endswith(b"\xff\xd9"))
+                or (ext == ".png" and data.startswith(b"\x89PNG\r\n\x1a\n") and data.endswith(b"IEND\xaeB\x60\x82"))
+            )
+            if not valid or not valid_document(data, ext):
+                return [], f"{label} must be a PDF, JPG or PNG. Please reselect your attachments."
+            uploads.append((label, ext, data))
+    if uploads and app.config["HOSTED_DEMO"]:
+        used = get_db().execute("SELECT coalesce(sum(length(content)),0) FROM documents").fetchone()[0]
+        if used + sum(len(data) for _, _, data in uploads) > 12 * 1024 * 1024:
+            return [], "This demo has reached its upload limit."
+    return uploads, None
+
+
+def save_uploads(db, uploads, *, student_id=None, request_id=None):
+    db.executemany(
+        "INSERT INTO documents (student_id, request_id, category, extension, content, uploaded) VALUES (?, ?, ?, ?, ?, ?)",
+        [(student_id, request_id, *upload, now()) for upload in uploads],
+    )
+
+
+def request_documents(request_id):
+    return get_db().execute("SELECT id, category, extension, uploaded FROM documents WHERE request_id = ? ORDER BY id DESC", (request_id,)).fetchall()
 
 
 # ---------- permit reminders ----------
@@ -176,14 +346,19 @@ def login_required(role=None):
             if "user_id" not in session:
                 return redirect(url_for("login"))
             user = get_db().execute(
-                "SELECT graduated_on, must_change_password FROM users WHERE id = ?", (session["user_id"],)
+                "SELECT role, is_admin, suspended, graduated_on, must_change_password, session_version FROM users WHERE id = ?", (session["user_id"],)
             ).fetchone()
             if user is None or user["graduated_on"]:  # graduated while logged in: end the session
                 session.clear()
                 flash(CLOSED_ACCOUNT, "error")
                 return redirect(url_for("login"))
+            if user["suspended"] or session.get("version", 0) != user["session_version"]:
+                session.clear()
+                return redirect(url_for("login"))
             if user["must_change_password"] and request.endpoint != "change_password":
                 return redirect(url_for("change_password"))
+            session["admin"] = bool(user["is_admin"]) and user["role"] == "staff"
+            session["role"] = user["role"]
             if role and session["role"] != role:
                 abort(403)
             return view(*args, **kwargs)
@@ -209,24 +384,39 @@ def add_csrf_token():
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
+    chosen = request.args.get("role", request.form.get("role"))
+    if chosen and chosen not in ("staff", "student"):
+        abort(400)
     if request.method == "POST":
-        user = get_db().execute(
-            "SELECT * FROM users WHERE username = ?", (request.form.get("username", "").strip().lower(),)
+        db = get_db()
+        db.execute("DELETE FROM attempts WHERE stamp < unixepoch()-300")
+        if db.execute("SELECT count(*) FROM attempts WHERE ip=?", (request.remote_addr,)).fetchone()[0] >= 15:
+            abort(429)
+        identifier = request.form.get("username", "").strip().lower()
+        user = db.execute(
+            "SELECT * FROM users WHERE username=? OR (student_number=? COLLATE NOCASE AND student_number!='') "
+            "ORDER BY username=? DESC LIMIT 1", (identifier, identifier, identifier)
         ).fetchone()
-        if not user or not check_password_hash(user["password_hash"], request.form.get("password", "")):
+        if (not user or user["suspended"] or not check_password_hash(user["password_hash"], request.form.get("password", ""))
+                or (chosen and chosen != user["role"])):
+            db.execute("INSERT INTO attempts VALUES (?,unixepoch())", (request.remote_addr,))
+            db.commit()
             flash("Wrong username or password.", "error")
         elif user["graduated_on"]:
             flash(CLOSED_ACCOUNT, "error")
         else:
-            session.clear()  # start a fresh session after login
-            session.update(user_id=user["id"], role=user["role"], name=user["full_name"])
+            clear_login()  # start a fresh session after login
+            db.commit()
+            session.permanent = True
+            session["admin"] = bool(user["is_admin"]) and user["role"] == "staff"
+            session.update(version=user["session_version"], user_id=user["id"], role=user["role"], name=user["full_name"])
             return redirect(url_for("home"))
-    return render_template("login.html")
+    return render_template("login.html", chosen=chosen)
 
 
 @app.route("/logout")
 def logout():
-    session.clear()
+    clear_login()
     return redirect(url_for("login"))
 
 
@@ -234,6 +424,8 @@ def logout():
 def home():
     if "user_id" not in session:
         return redirect(url_for("login"))
+    if session.get("admin"):
+        return redirect(url_for("admin"))
     return redirect(url_for("staff_dashboard" if session["role"] == "staff" else "student_home"))
 
 
@@ -294,21 +486,46 @@ def update_permit():
     return redirect(url_for("student_home"))
 
 
+@app.get("/documents/<int:document_id>")
+@login_required()
+def download_document(document_id):
+    row = get_db().execute(
+        "SELECT d.* FROM documents d LEFT JOIN requests r ON r.id = d.request_id "
+        "WHERE d.id = ? AND (? = 'staff' OR r.student_id = ?)",
+        (document_id, session["role"], session["user_id"]),
+    ).fetchone()
+    if row is None:
+        abort(404)
+    response = send_file(BytesIO(row["content"]), as_attachment=True,
+                         download_name=row["category"] + row["extension"], mimetype="application/octet-stream")
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
 @app.route("/student/requests/new", methods=["GET", "POST"])
 @login_required("student")
 def new_request():
     if request.method == "POST":
         req_type = request.form.get("type")
         note = request.form.get("note", "").strip()
-        if req_type not in REQUEST_TYPES or len(note) > MAX_TEXT:
+        email = request.form.get("email", "").strip()
+        uploads, error = read_uploads({"supporting_file": "Additional supporting file"})
+        if error:
+            flash(error, "error")
+        elif email and (len(email) > 254 or not re.fullmatch(r"[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+", email)):
+            flash("Enter a valid email address.", "error")
+        elif req_type not in REQUEST_TYPES or len(note) > MAX_TEXT:
             flash(f"Please choose a request type and keep the note to {MAX_TEXT} characters or fewer.", "error")
         else:
             db = get_db()
-            db.execute(
-                "INSERT INTO requests (student_id, type, note, status, created_at, updated_at) "
-                "VALUES (?, ?, ?, 'Submitted', ?, ?)",
-                (session["user_id"], req_type, note, now(), now()),
+            result = db.execute(
+                "INSERT INTO requests (student_id, type, note, status, created_at, updated_at, email) "
+                "VALUES (?, ?, ?, 'Submitted', ?, ?, ?)",
+                (session["user_id"], req_type, note, now(), now(), email),
             )
+            save_uploads(db, uploads, request_id=result.lastrowid)
+            record(result.lastrowid, "Submitted", note)
             db.commit()
             flash("Request submitted.", "success")
             return redirect(url_for("student_home"))
@@ -323,7 +540,7 @@ def request_detail(request_id):
     ).fetchone()
     if row is None:
         abort(404)
-    return render_template("request_detail.html", r=row)
+    return render_template("request_detail.html", r=row, attachments=request_documents(request_id))
 
 
 # ---------- staff pages ----------
@@ -397,25 +614,41 @@ def students():
             "permit_expiry": request.form.get("permit_expiry", "").strip(),
         }
         password = request.form.get("password", "")
-        error = new_student_error(db, form, password)
+        form.update({key: request.form.get(key, "").strip() for key in PROFILE})
+        uploads, error = read_uploads(DOCUMENTS)
+        error = new_student_error(db, form, password) or error or profile_error(form)
+        if any(len(form[key]) > 100 for key in PROFILE):
+            error = "Keep each student detail to 100 characters or fewer."
         if error:
             flash(error, "error")
         else:
-            db.execute(
-                "INSERT INTO users (username, password_hash, full_name, role, permit_expiry, must_change_password) "
-                "VALUES (?, ?, ?, 'student', ?, 1)",
-                (form["username"], generate_password_hash(password), form["full_name"], form["permit_expiry"] or None),
+            result = db.execute(
+                "INSERT INTO users (username, password_hash, full_name, role, permit_expiry, must_change_password, "
+                "nationality, sex, passport_number, phone_number) "
+                "VALUES (?, ?, ?, 'student', ?, 1, ?, ?, ?, ?)",
+                (form["username"], generate_password_hash(password), form["full_name"], form["permit_expiry"] or None,
+                 form["nationality"], form["sex"], form["passport_number"], form["phone_number"]),
             )
+            update_fields(result.lastrowid, form)
+            save_uploads(db, uploads, student_id=result.lastrowid)
             db.commit()
             flash(f"{form['full_name']} was added and can now log in as {form['username']}.", "success")
             return redirect(url_for("students"))
 
     all_students = db.execute(
-        "SELECT u.id, u.full_name, u.username, u.permit_expiry, u.graduated_on, COUNT(r.id) AS request_count "
+        "SELECT u.student_number, u.department, u.nationality, u.sex, u.passport_number, u.phone_number, "
+        "u.id, u.full_name, u.username, u.permit_expiry, u.graduated_on, COUNT(r.id) AS request_count "
         "FROM users u LEFT JOIN requests r ON r.student_id = u.id "
         "WHERE u.role = 'student' GROUP BY u.id ORDER BY u.full_name"
     ).fetchall()
-    return render_template("students.html", form=form,
+    query = request.args.get("q", "").strip().casefold()
+    if query:
+        all_students = [row for row in all_students if any(query in (row[k] or "").casefold()
+                        for k in ("full_name", "username", "student_number", "department", "nationality", "passport_number"))]
+    documents = {}
+    for doc in db.execute("SELECT id, student_id, category, extension FROM documents WHERE student_id IS NOT NULL"):
+        documents.setdefault(doc["student_id"], []).append(doc)
+    return render_template("students.html", form=form, documents=documents,
                            current=[s for s in all_students if not s["graduated_on"]],
                            graduated=[s for s in all_students if s["graduated_on"]])
 
@@ -426,7 +659,7 @@ def set_graduated(student_id, graduated_on):
     student = db.execute("SELECT full_name FROM users WHERE id = ? AND role = 'student'", (student_id,)).fetchone()
     if student is None:
         abort(404)
-    db.execute("UPDATE users SET graduated_on = ? WHERE id = ?", (graduated_on, student_id))
+    db.execute("UPDATE users SET graduated_on = ?, session_version=session_version+1 WHERE id = ?", (graduated_on, student_id))
     db.commit()
     if graduated_on:
         flash(f"{student['full_name']} was marked as graduated and can no longer log in.", "success")
@@ -461,22 +694,411 @@ def manage_request(request_id):
         status = request.form.get("status")
         comment = request.form.get("staff_comment", "").strip()
         current = row["status"]
-        if status not in STATUSES or len(comment) > MAX_TEXT:
+        files, error = read_uploads({"issued": "Issued document"})
+        if error:
+            flash(error, "error")
+        elif files and status not in ("Approved", "Ready for pickup", "Completed"):
+            flash("Approve this request before issuing a document.", "error")
+        elif status not in STATUSES or len(comment) > MAX_TEXT:
             flash(f"Please choose a valid status and keep the comment to {MAX_TEXT} characters or fewer.", "error")
         elif status != current and status not in NEXT_STATUSES[current]:
             flash(f"A request that is {current} cannot be changed to {status}.", "error")
+        elif status == "Documents required" and not comment:
+            flash("Specify the missing documents.", "error")
         elif status == "Rejected" and not comment:
             flash("Please write the reason for rejecting this request in the comment.", "error")
         else:
-            db.execute(
-                "UPDATE requests SET status = ?, staff_comment = ?, updated_at = ? WHERE id = ?",
-                (status, comment, now(), request_id),
+            changed = db.execute(
+                "UPDATE requests SET status = ?, staff_comment = ?, updated_at = ? WHERE id = ? AND status = ?",
+                (status, comment, now(), request_id, current),
             )
+            if not changed.rowcount:
+                abort(409)
+            save_uploads(db, files, request_id=request_id)
+            record(request_id, status, comment)
             db.commit()
             flash(f"Request #{request_id} updated.", "success")
             return redirect(url_for("staff_dashboard"))
     choices = [row["status"]] + NEXT_STATUSES[row["status"]]  # the current status, then the allowed next steps
-    return render_template("manage_request.html", r=row, statuses=choices)
+    return render_template("manage_request.html", r=row, statuses=choices, attachments=request_documents(request_id))
+
+
+
+def profile_error(form, uid=-1):
+    if any(len(v) > 100 for v in form.values()):
+        return "Keep each field to 100 characters or fewer."
+    for key, value in form.items():
+        if value and key.endswith(("_expiry", "_date")):
+            try:
+                date.fromisoformat(value)
+            except ValueError:
+                return "Enter valid dates."
+    email = form.get("email")
+    if email and not re.fullmatch(r"[A-Za-z0-9_.+%-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", email):
+        return "Enter a valid email address."
+    number = form.get("student_number")
+    if number and get_db().execute(
+        "SELECT 1 FROM users WHERE id!=? AND (student_number=? COLLATE NOCASE OR username=? COLLATE NOCASE)",
+        (uid, number, number),
+    ).fetchone():
+        return "Student ID already in use."
+    if form.get("username") and get_db().execute(
+        "SELECT 1 FROM users WHERE student_number=? COLLATE NOCASE", (form["username"],)
+    ).fetchone():
+        return "Username already taken."
+
+
+def update_fields(uid, values):
+    fields = [key for key in PROFILE if key in values]
+    assignments = ", ".join(key + "=?" for key in fields)
+    get_db().execute(f"UPDATE users SET {assignments} WHERE id=?", [values[k] for k in fields] + [uid])
+
+
+def notify(message, uid=None):
+    get_db().execute(
+        "INSERT INTO alerts(recipient,message,created) SELECT id,?,? FROM users "
+        "WHERE id=? OR (? IS NULL AND role='staff')", (message, now(), uid, uid))
+
+
+def record(rid, status, note):
+    db = get_db()
+    db.execute("INSERT INTO history(request_id,status,note,actor,created) VALUES(?,?,?,?,?)",
+               (rid, status, note, session["name"], now()))
+    owner = db.execute("SELECT student_id FROM requests WHERE id=?", (rid,)).fetchone()[0]
+    notify(f"REQ-{rid:05} · {status}", owner if session["role"] == "staff" else None)
+
+
+@app.context_processor
+def portal_context():
+    uid = session.get("user_id")
+    if not uid:
+        return {}
+    db = get_db()
+    if request.endpoint in ("student_home", "staff_dashboard", "updates"):
+        queue_reminders(db)
+    context = {"unread": db.execute("SELECT count(*) FROM alerts WHERE recipient=? AND seen=0", (uid,)).fetchone()[0]}
+    if request.endpoint in ("student_home", "staff_dashboard", "updates"):
+        scope = None if session["role"] == "staff" else uid
+        context["news"] = db.execute("SELECT * FROM notices WHERE expires>=? OR expires IS NULL ORDER BY id DESC",
+                                     (date.today().isoformat(),)).fetchall()
+        context["chart"] = db.execute(
+            "SELECT status,count(*) AS n FROM requests JOIN users ON users.id=requests.student_id "
+            "WHERE graduated_on IS NULL AND (? IS NULL OR student_id=?) GROUP BY status ORDER BY n DESC",
+            (scope, scope)).fetchall()
+        context["due"] = [item for item in upcoming(scope) if request.endpoint == "updates" or item[2] <= REMINDER_DAYS]
+    return context
+
+
+def upcoming(scope):
+    db = get_db()
+    items = [(r["due"], r["title"]) for r in db.execute("SELECT * FROM deadlines")]
+    for u in db.execute("SELECT * FROM users WHERE role='student' AND graduated_on IS NULL AND (? IS NULL OR id=?)",
+                        (scope, scope)):
+        for k in ("permit_expiry", "passport_expiry", "visa_expiry", "insurance_expiry"):
+            if u[k]:
+                items.append((u[k], u["full_name"] + " · " + PROFILE.get(k, "Residence permit")))
+    return [(day, label, days_left(day)) for day, label in sorted(items)]
+
+
+@app.route("/updates", methods=["GET", "POST"])
+@login_required()
+def updates():
+    db = get_db()
+    uid = session["user_id"]
+    if request.method == "POST":
+        action = request.form.get("action")
+        if action == "read":
+            db.execute("UPDATE alerts SET seen=1 WHERE recipient=?", (uid,))
+        elif session["role"] == "staff" and action in ("notice", "deadline"):
+            title = request.form.get("title", "").strip()
+            body = request.form.get("body", "").strip()
+            day = request.form.get("day") or None
+            if not title or len(title) > 120 or len(body) > 2000:
+                abort(400)
+            if day and profile_error({"due_date": day}):
+                abort(400)
+            if action == "deadline":
+                if not day:
+                    abort(400)
+                db.execute("INSERT INTO deadlines(title,due) VALUES(?,?)", (title, day))
+            else:
+                if not body:
+                    abort(400)
+                db.execute("INSERT INTO notices(title,body,expires,author,created) VALUES(?,?,?,?,?)",
+                           (title, body, day, session["name"], now()))
+            db.execute("INSERT INTO alerts(recipient,message,created) SELECT id,?,? FROM users "
+                       "WHERE role='student' AND graduated_on IS NULL", (title, now()))
+        else:
+            abort(403)
+        db.commit()
+        return redirect(url_for("updates"))
+    alerts = db.execute("SELECT * FROM alerts WHERE recipient=? ORDER BY id DESC LIMIT 100", (uid,)).fetchall()
+    return render_template("updates.html", alerts=alerts)
+
+
+@app.route("/profile/<int:uid>", methods=["GET", "POST"])
+@login_required()
+def profile(uid):
+    staff = session["role"] == "staff"
+    if not staff and uid != session["user_id"]:
+        abort(404)
+    db = get_db()
+    user = db.execute("SELECT * FROM users WHERE id=? AND role='student'", (uid,)).fetchone()
+    if not user:
+        abort(404)
+    editable = list(PROFILE) if staff else ["phone_number", "email"]
+    if request.method == "POST":
+        values = {k: request.form[k].strip() for k in editable if k in request.form}
+        uploads, error = read_uploads(DOCUMENTS) if staff else ([], None)
+        error = error or profile_error(values, uid)
+        name = request.form.get("full_name", user["full_name"]).strip() if staff else user["full_name"]
+        if not name or len(name) > 100:
+            error = "Check the student's name."
+        if error:
+            flash(error, "error")
+        else:
+            if staff:
+                db.execute("UPDATE users SET full_name=? WHERE id=?", (name, uid))
+            if "email" in values and values["email"] != user["email"]:
+                db.execute("UPDATE users SET email_enabled=0 WHERE id=?", (uid,))
+                cancel_pending(db, uid)
+            if values:
+                update_fields(uid, values)
+            save_uploads(db, uploads, student_id=uid)
+            notify("Student profile updated", uid if staff else None)
+            db.commit()
+            flash("Profile saved.", "success")
+            return redirect(url_for("profile", uid=uid))
+    docs = db.execute("SELECT id,category,extension,uploaded,decision,reason FROM documents "
+                      "WHERE student_id=? ORDER BY id DESC", (uid,)).fetchall()
+    rows = db.execute("SELECT id,type,status FROM requests WHERE student_id=? ORDER BY id DESC", (uid,))
+    return render_template("profile.html", student=user, docs=docs, editable=editable, staff=staff, rows=rows)
+
+
+@app.post("/staff/reset/<int:uid>")
+@login_required("staff")
+def reset_student_password(uid):
+    db = get_db()
+    password = request.form.get("temporary", "")
+    if not MIN_PASSWORD <= len(password) <= MAX_PASSWORD:
+        flash("Temporary password must have 8 to 128 characters.", "error")
+    else:
+        if not db.execute("UPDATE users SET password_hash=?,must_change_password=1,session_version=session_version+1 "
+                          "WHERE id=? AND role='student' AND graduated_on IS NULL",
+                          (generate_password_hash(password), uid)).rowcount:
+            abort(404)
+        db.commit()
+        flash("Password reset. The student must change it at next login.", "success")
+    return redirect(url_for("profile", uid=uid))
+
+
+@app.post("/verify/<int:doc>")
+@login_required("staff")
+def verify(doc):
+    db = get_db()
+    row = db.execute("SELECT student_id,category FROM documents WHERE id=? AND student_id IS NOT NULL", (doc,)).fetchone()
+    decision = request.form.get("decision")
+    reason = request.form.get("reason", "").strip()
+    if not row or decision not in ("Verified", "Rejected") or len(reason) > 500:
+        abort(400)
+    if decision == "Rejected" and not reason:
+        flash("Explain why the document was rejected.", "error")
+    else:
+        db.execute("UPDATE documents SET decision=?,reason=? WHERE id=?", (decision, reason, doc))
+        notify(f"{row['category']} · {decision}", row["student_id"])
+        db.commit()
+    return redirect(url_for("profile", uid=row["student_id"]))
+
+
+@app.post("/student/respond/<int:rid>")
+@login_required("student")
+def respond(rid):
+    db = get_db()
+    row = db.execute("SELECT status FROM requests WHERE id=? AND student_id=?", (rid, session["user_id"])).fetchone()
+    if not row:
+        abort(404)
+    status = row["status"]
+    note = request.form.get("note", "").strip()
+    if len(note) > MAX_TEXT:
+        abort(400)
+    uploads = []
+    if request.form.get("action") == "cancel" and status in ("Submitted", "Documents required"):
+        target = "Cancelled"
+    elif status == "Documents required":
+        uploads, error = read_uploads({"supporting_file": "Additional supporting file"})
+        if error or not uploads:
+            flash(error or "Attach the requested file.", "error")
+            return redirect(url_for("request_detail", request_id=rid))
+        target = "In review"
+    else:
+        abort(409)
+    if not db.execute("UPDATE requests SET status=?,updated_at=? WHERE id=? AND status=?",
+                      (target, now(), rid, status)).rowcount:
+        abort(409)
+    save_uploads(db, uploads, request_id=rid)
+    record(rid, target, note)
+    db.commit()
+    return redirect(url_for("request_detail", request_id=rid))
+
+
+@app.template_global()
+def timeline(rid):
+    return get_db().execute("SELECT * FROM history WHERE request_id=? ORDER BY id DESC", (rid,))
+
+
+@app.get("/staff/report/<kind>")
+@login_required("staff")
+def report(kind):
+    return export(get_db(), kind, request.args.get("format", "csv"))
+
+
+@app.errorhandler(400)
+@app.errorhandler(403)
+@app.errorhandler(404)
+@app.errorhandler(409)
+@app.errorhandler(413)
+@app.errorhandler(429)
+def page_error(error):
+    messages = {400: "Check your input and reload the form.",
+                403: "Your account cannot access this page.",
+                404: "This record is unavailable.",
+                409: "The record has changed. Refresh before trying again.",
+                413: "Demo limit: 4 MB total." if app.config["HOSTED_DEMO"] else "Upload up to four files of 5 MB each.",
+                429: "Too many attempts. Try again in five minutes."}
+    return render_template("error.html", code=error.code, message=messages[error.code]), error.code
+
+
+register_commands(app, get_db)
+app.jinja_env.globals.update(report_types=REPORTS)
+
+
+@app.after_request
+def protect_and_log(response):
+    response.headers.update({
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "same-origin",
+        "X-Frame-Options": "DENY",
+        "Content-Security-Policy": "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+    })
+    if request.endpoint != "static":
+        response.headers["Cache-Control"] = "private, no-store"
+    if request.method == "POST" or request.endpoint in ("download_document", "report", "profile", "admin"):
+        db = get_db()
+        # Never commit uncompleted work from the view when writing the audit log.
+        db.rollback()
+        resource = str(request.view_args or {})[:160]
+        db.execute("INSERT INTO audit(created,actor,action,resource,result) VALUES(?,?,?,?,?)",
+                   (now(), session.get("user_id"), request.endpoint or "unknown", resource, response.status_code))
+        db.commit()
+    return response
+
+
+@app.route("/admin", methods=["GET", "POST"])
+@login_required("staff")
+def admin():
+    if not session["admin"]:
+        abort(403)
+    db = get_db()
+    if request.method == "POST":
+        action = request.form.get("action")
+        uid = request.form.get("uid", type=int)
+        if action == "create":
+            name = request.form.get("name", "").strip()
+            username = request.form.get("username", "").strip().lower()
+            password = request.form.get("password", "")
+            error = new_student_error(db, {"full_name": name, "username": username, "permit_expiry": ""}, password)
+            if error or profile_error({"username": username}):
+                flash("Check the name, username and temporary password.", "error")
+            else:
+                db.execute("INSERT INTO users(full_name,username,password_hash,role,must_change_password) "
+                           "VALUES(?,?,?,'staff',1)", (name, username, generate_password_hash(password)))
+                flash("Staff account created.", "success")
+        else:
+            target = db.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+            if not target or uid == session["user_id"]:
+                abort(403)
+            if action in ("grant", "revoke") and target["role"] == "staff":
+                db.execute("UPDATE users SET is_admin=?,session_version=session_version+1 WHERE id=?",
+                           (int(action == "grant"), uid))
+            elif action in ("suspend", "activate"):
+                db.execute("UPDATE users SET suspended=?,session_version=session_version+1 WHERE id=?",
+                           (int(action == "suspend"), uid))
+            else:
+                abort(400)
+            db.execute("INSERT INTO audit(created,actor,action,resource,result) VALUES(?,?,?,?,200)",
+                       (now(), session["user_id"], action, str(uid)))
+        db.commit()
+        return redirect(url_for("admin"))
+    accounts = db.execute("SELECT id,full_name,username,role,is_admin,suspended FROM users ORDER BY role,full_name")
+    logs = db.execute("SELECT a.*,u.username FROM audit a LEFT JOIN users u ON u.id=a.actor ORDER BY a.id DESC LIMIT 200")
+    counts = dict(db.execute("SELECT state,count(*) FROM mail_queue GROUP BY state"))
+    return render_template("admin.html", accounts=accounts, logs=logs, counts=counts,
+                           smtp=bool(os.getenv("SMTP_HOST") and os.getenv("SMTP_FROM")))
+
+
+def cancel_pending(db, uid):
+    db.execute("UPDATE mail_queue SET state='cancelled' WHERE state='pending' AND alert_id IN "
+               "(SELECT id FROM alerts WHERE recipient=?)", (uid,))
+
+
+@app.route("/preferences", methods=["GET", "POST"])
+@login_required()
+def preferences():
+    db = get_db()
+    uid = session["user_id"]
+    if request.method == "POST":
+        email = request.form.get("email", "").strip()
+        enabled = int(request.form.get("enabled") == "on")
+        if (enabled and not email) or profile_error({"email": email}):
+            flash("Enter a valid email address.", "error")
+        else:
+            old = db.execute("SELECT email FROM users WHERE id=?", (uid,)).fetchone()
+            if not enabled or old["email"] != email:
+                cancel_pending(db, uid)
+            db.execute("UPDATE users SET email=?,email_enabled=? WHERE id=?", (email, enabled, uid))
+            db.commit()
+            flash("Preferences saved.", "success")
+        return redirect(url_for("preferences"))
+    me = db.execute("SELECT email,email_enabled FROM users WHERE id=?", (uid,)).fetchone()
+    return render_template("preferences.html", me=me)
+
+
+@app.get("/calendar")
+@login_required()
+def calendar_view():
+    today = date.today()
+    try:
+        first = date.fromisoformat(request.args.get("month", today.strftime("%Y-%m")) + "-01")
+        if not 2 <= first.year <= 9998:
+            abort(400)
+    except ValueError:
+        abort(400)
+    scope = session["user_id"] if session["role"] == "student" else None
+    events = {}
+    for day, title, days in upcoming(scope):
+        events.setdefault(day, []).append((title, days))
+    weeks = calendar.Calendar().monthdatescalendar(first.year, first.month)
+    return render_template("calendar.html", weeks=weeks, first=first, events=events, today=today,
+                           prev=(first-timedelta(days=1)).strftime("%Y-%m"),
+                           following=(first+timedelta(days=32)).strftime("%Y-%m"))
+
+
+@app.cli.command("create-admin")
+@click.argument("username")
+@click.password_option()
+def create_admin(username, password):
+    """Bootstrap a new, separate administrator locally."""
+    db = get_db()
+    username = username.lower()
+    if not USERNAME_PATTERN.fullmatch(username) or not MIN_PASSWORD <= len(password) <= MAX_PASSWORD:
+        raise click.ClickException("Invalid username or password length.")
+    if db.execute("SELECT 1 FROM users WHERE username=? OR student_number=? COLLATE NOCASE",
+                  (username, username)).fetchone():
+        raise click.ClickException("Account already exists.")
+    db.execute("INSERT INTO users(username,password_hash,full_name,role,is_admin) VALUES(?,?,?,'staff',1)",
+               (username, generate_password_hash(password), "Portal Administrator"))
+    db.commit()
+
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@
 {% block content %}
 <div class="narrow">
   <a class="back" href="{{ url_for('student_home') }}">{{ icon('arrow-left') }}<span>Back to my requests</span></a>
-  <form method="post" class="card">
+  <form method="post" enctype="multipart/form-data" class="card">
     <span class="card-icon">{{ icon('file-text') }}</span>
     <h1>New request</h1>
     <p class="muted">The SIE office reviews your request and updates its status here.</p>
@@ -11,11 +11,16 @@
     <label for="type">Request type</label>
     <select id="type" name="type" required>
       <option value="">Choose a type</option>
-      {% for t in types %}<option>{{ t }}</option>{% endfor %}
+      {% for t in types %}<option {% if request.form.get('type') == t %}selected{% endif %}>{{ t }}</option>{% endfor %}
     </select>
+    <label for="email">Email address <span class="optional">(optional)</span></label>
+    <input id="email" type="email" name="email" maxlength="254" autocomplete="email" value="{{ request.form.get('email', '') }}">
     <label for="note">Note for the SIE office <span class="optional">(optional)</span></label>
-    <textarea id="note" name="note" rows="4" maxlength="{{ max_text }}" aria-describedby="note-help"></textarea>
+    <textarea id="note" name="note" rows="4" maxlength="{{ max_text }}" aria-describedby="note-help">{{ request.form.get('note', '') }}</textarea>
     <p id="note-help" class="help">Up to {{ max_text }} characters.</p>
+    <label for="supporting_file">Additional supporting file <span class="optional">(optional)</span></label>
+    <input id="supporting_file" type="file" multiple name="supporting_file" accept=".pdf,.jpg,.jpeg,.png" aria-describedby="formats">
+    <p class="help" id="formats">PDF, JPG or PNG · {{ 'Under 4 MB combined' if config.HOSTED_DEMO else 'Up to 4 files, 5 MB each' }}</p>
     <div class="actions">
       <button class="btn" type="submit">{{ icon('paper-plane-tilt') }}<span>Submit request</span></button>
       <a class="btn btn-secondary" href="{{ url_for('student_home') }}">Cancel</a>

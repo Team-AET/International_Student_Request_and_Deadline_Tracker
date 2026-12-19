@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Email preferences{% endblock %}
+{% block content %}
+<form class="narrow card" method="post">
+<h1>Email preferences</h1>
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<label>Email address<input type="email" name="email" maxlength="100" value="{{ me.email or '' }}"></label>
+<label class="opt"><input type="checkbox" name="enabled" {{ 'checked' if me.email_enabled }}>Email me when a new notification arrives</label>
+<p class="muted">Delivery requires a configured mail server. Turning this off cancels pending emails. In-app alerts stay available.</p>
+<div class="actions"><button class="btn">Save preferences</button></div>
+</form>
+{% endblock %}

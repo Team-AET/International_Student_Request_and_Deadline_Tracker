@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Notifications{% endblock %}
+{% block content %}
+<h1>Notifications</h1>
+<section class="card">
+  {% if unread %}
+    <form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button class="btn btn-secondary" name="action" value="read">Mark all as read</button>
+    </form>
+  {% endif %}
+  {% for a in alerts %}
+    <div class="line"><span>{{ '● ' if not a.seen }}{{ a.message }}</span><small>{{ a.created }}</small></div>
+  {% else %}No new notifications.{% endfor %}
+</section>
+<section class="card" id="dates"><h2>Deadlines</h2>
+  {% for day,label,n in due %}
+    <div class="line"><span>{{ label }} · {{ day }}</span>
+      <span class="badge {{ 'badge-danger' if n <= 7 else 'badge-warning' if n <= 60 else '' }}">{{ 'Expired' if n < 0 else 'Today' if n == 0 else n|string ~ ' days left' }}</span>
+    </div>
+  {% else %}No upcoming deadlines.{% endfor %}
+</section>
+<section class="card" id="news"><h2>Announcements</h2>
+  {% for notice in news %}
+    <article class="event"><strong><span translate="no">{{ notice.title }}</span></strong><p><span translate="no">{{ notice.body }}</span></p><small>{{ notice.author }} · {{ notice.created }}</small></article>
+  {% else %}No active announcements.{% endfor %}
+</section>
+{% if session.role == "staff" %}
+<div class="overview">
+  {% for action in ('notice','deadline') %}
+    <form class="card" method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <h2>{{ 'Post announcement' if action == 'notice' else 'Add deadline' }}</h2>
+      <label>Title<input name="title" required maxlength="120"></label>
+      {% if action == 'notice' %}<label>Message<textarea name="body" required maxlength="2000"></textarea></label>{% endif %}
+      <label>{{ 'Expires (optional)' if action == 'notice' else 'Due date' }}<input type="date" name="day" {{ 'required' if action == 'deadline' }}></label>
+      <div class="actions"><button class="btn" name="action" value="{{ action }}">Publish to all students</button></div>
+    </form>
+  {% endfor %}
+</div>
+{% endif %}
+{% endblock %}
