@@ -9,7 +9,7 @@
     <form method="post" enctype="multipart/form-data" action="/student/respond/{{ r.id }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       {% if r.status == 'Documents required' %}
-        <label>Additional supporting file<input type="file" required multiple name="supporting_file" accept=".pdf,.jpg,.jpeg,.png"></label>
+        <label>Additional supporting file ({{ "under 4 MB combined" if config.HOSTED_DEMO else "30 MB per file" }})<input type="file" required multiple name="supporting_file" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"></label>
         <label>Note<textarea name="note" maxlength="1000"></textarea></label>
         <button class="btn" name="action" value="send">Resubmit</button>
       {% endif %}

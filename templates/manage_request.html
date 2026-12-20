@@ -17,7 +17,7 @@
       {% if r.email %}<dt>Email address</dt><dd>{{ r.email }}</dd>{% endif %}
       {% for document in attachments %}
         <dt>{{ document.category }}</dt>
-        <dd><a href="{{ url_for('download_document', document_id=document.id) }}">Download {{ document.extension[1:]|upper }}</a> {{ document.uploaded or "" }}</dd>
+        <dd>{% include "_request_attachment.html" %}</dd>
       {% endfor %}
       <dt>Student</dt>
       <dd><span translate="no">{{ r.full_name }}</span>{% if r.graduated_on %}<span class="tag">{{ icon('graduation-cap') }}Graduated {{ r.graduated_on }}</span>{% endif %}</dd>

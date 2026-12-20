@@ -15,20 +15,19 @@ Prototype for the Software Project Management semester project, Zhengzhou Univer
 
 ## Portal features
 
-Choose Student or Staff on the login page. A student can sign in with a username or assigned student ID.
+Choose Student or Staff on the login page. Students and staff can sign in with their email address or username. Students can also use their assigned student ID.
 Staff can search for a student by name, username, ID, passport, department or nationality. Select the
 username to edit the profile, verify documents, reset a password or review that student's requests.
 Students can edit their own email and phone and see document decisions. Profile attachments are staff-only.
 
-A request accepts up to four PDF, PNG or JPEG files, each up to 5 MB. The requesting student and staff can
-download request attachments. Staff can request corrections during review, issue a document after approval,
+A request accepts up to four PDF, DOC, DOCX, PNG or JPEG files, each up to 30 MB. The requesting student and staff can
+preview or download request attachments. Word previews show extracted text. Staff can request corrections during review, issue a document after approval,
 and mark a collected request complete. Students can cancel submitted requests or respond to a request for
 documents. The history starts with the last known state for records created before the portal upgrade.
 
 The bell opens notifications. Staff can publish announcements and shared deadlines there. The dashboard
 highlights deadlines within 60 days and overdue items. Reports include CSV downloads and browser printing.
-Use the language switch for Simplified Chinese and English. Names, uploaded files, messages and free text
-stay in their original language. The calendar separates each student's schedule from the staff overview.
+The calendar separates each student's schedule from the staff overview.
 Staff can download eight reports in CSV, Excel and PDF. Expiry reports include overdue documents.
 
 ## Administration

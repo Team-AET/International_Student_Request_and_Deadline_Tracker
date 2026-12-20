@@ -25,7 +25,7 @@
     {% endif %}
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     {% if chosen %}
-    <label for="username">{{ 'Student ID or username' if chosen == 'student' else 'Username' }}</label>
+    <label for="username">Email or username</label>
     <input id="username" name="username" autocomplete="username" required autofocus>
     <label for="password">Password</label>
     <input id="password" name="password" type="password" autocomplete="current-password" required>

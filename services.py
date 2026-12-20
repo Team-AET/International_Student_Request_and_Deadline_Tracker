@@ -12,9 +12,14 @@ import click
 from PIL import Image
 from pypdf import PdfReader
 
+from word_preview import word_text
+
 
 def valid_document(data, ext):
     try:
+        if ext in (".doc", ".docx"):
+            word_text(data, ext)
+            return True
         if ext == ".pdf":
             pdf = PdfReader(BytesIO(data), strict=True)
             if pdf.is_encrypted or not pdf.pages:

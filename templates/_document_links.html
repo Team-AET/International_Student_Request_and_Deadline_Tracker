@@ -1,0 +1,2 @@
+<a href="{{ url_for('download_document', document_id=document.id, preview=1) }}" target="_blank" rel="noopener">Preview</a>
+<a href="{{ url_for('download_document', document_id=document.id) }}">Download {{ document.extension[1:]|upper }}</a>
