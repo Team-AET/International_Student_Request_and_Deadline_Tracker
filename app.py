@@ -23,6 +23,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from reports import REPORTS, export
 from services import queue_reminders, register_commands, valid_document
+from word_preview import word_text
 
 BASE_DIR = Path(__file__).resolve().parent
 REQUEST_TYPES = ["Residence permit renewal", "Study certificate", "Leave or travel approval"]
@@ -43,6 +44,7 @@ STUDENT_GROUPS = {"current": "u.graduated_on IS NULL", "graduated": "u.graduated
 REMINDER_DAYS = 60       # warn early enough to meet the legal deadline below
 APPLY_BEFORE_DAYS = 30   # Exit and Entry Administration Law, Article 32
 MAX_TEXT = 1000
+DOCUMENT_MB = 30
 PERMIT_MAX_PAST_DAYS = 365
 PERMIT_MAX_FUTURE_DAYS = 5 * 365
 MIN_PASSWORD, MAX_PASSWORD = 8, 128
@@ -149,6 +151,9 @@ def demo_path():
 
 @app.before_request
 def prepare_demo():
+    if not app.config["HOSTED_DEMO"] and request.endpoint in ("students", "profile", "new_request", "respond"):
+        # Four supporting files, multipart overhead and the separate student photo.
+        request.max_content_length = (4 * DOCUMENT_MB + 1 + (5 if request.endpoint == "students" else 0)) * 1024**2
     if app.config["HOSTED_DEMO"] and request.endpoint not in (None, "static"):
         g.demo_database = demo_path()
 
@@ -184,7 +189,7 @@ def now():
 def init_db():
     """Create the tables and fill them with made-up sample data."""
     db = get_db()
-    for table in ("mail_queue", "reminders", "audit", "alerts", "history", "notices", "deadlines", "attempts"):
+    for table in ("student_photos", "mail_queue", "reminders", "audit", "alerts", "history", "notices", "deadlines", "attempts"):
         db.execute(f"DROP TABLE IF EXISTS {table}")
     db.executescript((BASE_DIR / "schema.sql").read_text(encoding="utf-8"))
 
@@ -256,10 +261,16 @@ def upgrade_db():
             CHECK ((student_id IS NULL) != (request_id IS NULL))
         )
     """)
+    db.execute("""CREATE TABLE IF NOT EXISTS student_photos (
+        student_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        extension TEXT NOT NULL, content BLOB NOT NULL
+    )""")
     doc_columns = {row["name"] for row in db.execute("PRAGMA table_info(documents)")}
     for key in ("decision", "reason", "uploaded"):
         if key not in doc_columns:
             db.execute(f"ALTER TABLE documents ADD COLUMN {key} TEXT")
+    db.execute("""UPDATE documents SET decision='Verified' WHERE decision IS NULL
+                  AND (student_id IS NOT NULL OR category='Issued document')""")
     db.executescript((BASE_DIR / "portal.sql").read_text(encoding="utf-8"))
     if request_columns:
         seed_history(db)
@@ -282,7 +293,8 @@ PROFILE.update(student_number="Student ID", email="Email address", birth_date="D
                visa_expiry="Visa expiry", insurance_expiry="Insurance expiry")
 DOCUMENTS = {"passport": "Passport", "residence_permit": "Residence permit",
              "certificate": "Certificate", "other": "Other file"}
-app.jinja_env.globals.update(profile_fields=PROFILE, document_fields=DOCUMENTS)
+app.jinja_env.globals.update(profile_fields=PROFILE, document_fields=DOCUMENTS,
+                             admission_years=lambda: range(date.today().year + 10, 1899, -1))
 
 
 def read_uploads(categories):
@@ -296,33 +308,48 @@ def read_uploads(categories):
             if not file:
                 continue
             ext = Path(file.filename).suffix.lower()
-            data = file.read(5 * 1024 * 1024 + 1)
-            if len(data) > 5 * 1024 * 1024:
-                return [], f"{label} exceeds 5 MB. Choose a smaller file and reselect your attachments."
+            max_mb = 5 if key in ("photo", "issued") else DOCUMENT_MB
+            data = file.read(max_mb * 1024**2 + 1)
+            if len(data) > max_mb * 1024**2:
+                return [], f"{label} exceeds {max_mb} MB. Choose a smaller file and reselect your attachments."
             valid = (
-                (ext == ".pdf" and data.startswith(b"%PDF-") and b"%%EOF" in data[-1024:])
+                (ext in (".doc", ".docx") and key not in ("issued", "photo"))
+                or (ext == ".pdf" and data.startswith(b"%PDF-") and b"%%EOF" in data[-1024:])
                 or (ext in (".jpg", ".jpeg") and data.startswith(b"\xff\xd8\xff") and data.endswith(b"\xff\xd9"))
                 or (ext == ".png" and data.startswith(b"\x89PNG\r\n\x1a\n") and data.endswith(b"IEND\xaeB\x60\x82"))
             )
+            if key == "photo" and ext not in (".png", ".jpg", ".jpeg"):
+                return [], "Choose a JPG or PNG student photo."
             if not valid or not valid_document(data, ext):
-                return [], f"{label} must be a PDF, JPG or PNG. Please reselect your attachments."
+                formats = "PDF, JPG or PNG"
+                if key == "photo":
+                    formats = "JPG or PNG"
+                elif key != "issued":
+                    formats += ", or a valid DOC or DOCX"
+                return [], f"{label} must be a {formats}. Please reselect your attachments."
             uploads.append((label, ext, data))
     if uploads and app.config["HOSTED_DEMO"]:
         used = get_db().execute("SELECT coalesce(sum(length(content)),0) FROM documents").fetchone()[0]
+        used += get_db().execute("SELECT coalesce(sum(length(content)),0) FROM student_photos").fetchone()[0]
         if used + sum(len(data) for _, _, data in uploads) > 12 * 1024 * 1024:
             return [], "This demo has reached its upload limit."
     return uploads, None
 
 
 def save_uploads(db, uploads, *, student_id=None, request_id=None):
-    db.executemany(
-        "INSERT INTO documents (student_id, request_id, category, extension, content, uploaded) VALUES (?, ?, ?, ?, ?, ?)",
-        [(student_id, request_id, *upload, now()) for upload in uploads],
-    )
+    for label, ext, content in uploads:
+        if label == "Student photo":
+            save_photo(db, student_id, ext, content)
+        else:
+            db.execute(
+                "INSERT INTO documents (student_id, request_id, category, extension, content, uploaded, decision) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (student_id, request_id, label, ext, content, now(), "Verified" if session["role"] == "staff" else None),
+            )
 
 
 def request_documents(request_id):
-    return get_db().execute("SELECT id, category, extension, uploaded FROM documents WHERE request_id = ? ORDER BY id DESC", (request_id,)).fetchall()
+    return get_db().execute("SELECT id, category, extension, uploaded, decision, reason FROM documents WHERE request_id = ? ORDER BY id DESC", (request_id,)).fetchall()
 
 
 # ---------- permit reminders ----------
@@ -418,8 +445,11 @@ def login():
             abort(429)
         identifier = request.form.get("username", "").strip().lower()
         user = db.execute(
-            "SELECT * FROM users WHERE username=? OR (student_number=? COLLATE NOCASE AND student_number!='') "
-            "ORDER BY username=? DESC LIMIT 1", (identifier, identifier, identifier)
+            "SELECT * FROM users WHERE username=? OR "
+            "(email=? COLLATE NOCASE AND email!='' AND "
+            "(SELECT count(*) FROM users WHERE email=? COLLATE NOCASE)=1) OR "
+            "(student_number=? COLLATE NOCASE AND student_number!='' AND instr(?, '@')=0) "
+            "ORDER BY username=? DESC LIMIT 1", (identifier,) * 6
         ).fetchone()
         if (not user or user["suspended"] or not check_password_hash(user["password_hash"], request.form.get("password", ""))
                 or (chosen and chosen != user["role"])):
@@ -520,8 +550,16 @@ def download_document(document_id):
     ).fetchone()
     if row is None:
         abort(404)
-    response = send_file(BytesIO(row["content"]), as_attachment=True,
-                         download_name=row["category"] + row["extension"], mimetype="application/octet-stream")
+    ext = row["extension"]
+    preview = request.args.get("preview") == "1"
+    if preview and ext in (".doc", ".docx"):
+        text = word_text(row["content"], ext)
+        return render_template("word_preview.html", document=row, text=text)
+    types = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
+    inline = preview and ext in types
+    response = send_file(BytesIO(row["content"]), as_attachment=not inline,
+                         download_name=row["category"] + ext,
+                         mimetype=types[ext] if inline else "application/octet-stream")
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Cache-Control"] = "private, no-store"
     return response
@@ -639,7 +677,7 @@ def students():
         }
         password = request.form.get("password", "")
         form.update({key: request.form.get(key, "").strip() for key in PROFILE})
-        uploads, error = read_uploads(DOCUMENTS)
+        uploads, error = read_uploads({**DOCUMENTS, "photo": "Student photo"})
         error = new_student_error(db, form, password) or error or profile_error(form)
         if any(len(form[key]) > 100 for key in PROFILE):
             error = "Keep each student detail to 100 characters or fewer."
@@ -757,9 +795,21 @@ def profile_error(form, uid=-1):
                 date.fromisoformat(value)
             except ValueError:
                 return "Enter valid dates."
+    if any(key in form and not form[key] for key in ("nationality", "birth_date")):
+        return "Nationality and date of birth are required."
+    if "sex" in form and form["sex"] not in ("Male", "Female"):
+        return "Select Male or Female."
+    if "visa_expiry" in form and not form["visa_expiry"]:
+        return "Visa expiry is required."
+    if form.get("birth_date") and date.fromisoformat(form["birth_date"]) >= date.today():
+        return "Date of birth must be in the past."
     email = form.get("email")
     if email and not re.fullmatch(r"[A-Za-z0-9_.+%-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", email):
         return "Enter a valid email address."
+    if email and get_db().execute(
+        "SELECT 1 FROM users WHERE id!=? AND email=? COLLATE NOCASE", (uid, email)
+    ).fetchone():
+        return "Email address already in use."
     number = form.get("student_number")
     if number and get_db().execute(
         "SELECT 1 FROM users WHERE id!=? AND (student_number=? COLLATE NOCASE OR username=? COLLATE NOCASE)",
@@ -860,6 +910,41 @@ def updates():
     return render_template("updates.html", alerts=alerts)
 
 
+def save_photo(db, uid, ext, data):
+    db.execute("INSERT OR REPLACE INTO student_photos(student_id,extension,content) VALUES(?,?,?)",
+               (uid, ext, data))
+
+
+@app.route("/profile/<int:uid>/photo", methods=["GET", "POST"])
+@login_required()
+def student_photo(uid):
+    staff = session["role"] == "staff"
+    if not staff and uid != session["user_id"]:
+        abort(404)
+    db = get_db()
+    if request.method == "GET":
+        photo = db.execute("SELECT * FROM student_photos WHERE student_id=?", (uid,)).fetchone()
+        if not photo:
+            abort(404)
+        mime = "image/png" if photo["extension"] == ".png" else "image/jpeg"
+        return send_file(BytesIO(photo["content"]), mimetype=mime)
+    if not staff:
+        abort(403)
+    if not db.execute("SELECT 1 FROM users WHERE id=? AND role='student'", (uid,)).fetchone():
+        abort(404)
+    if request.form.get("action") == "delete":
+        db.execute("DELETE FROM student_photos WHERE student_id=?", (uid,))
+    else:
+        photos, error = read_uploads({"photo": "Student photo"})
+        if error or not photos:
+            flash(error or "Choose a student photo.", "error")
+            return redirect(url_for("profile", uid=uid))
+        save_photo(db, uid, *photos[0][1:])
+    db.commit()
+    flash("Student photo updated.", "success")
+    return redirect(url_for("profile", uid=uid))
+
+
 @app.route("/profile/<int:uid>", methods=["GET", "POST"])
 @login_required()
 def profile(uid):
@@ -867,7 +952,9 @@ def profile(uid):
     if not staff and uid != session["user_id"]:
         abort(404)
     db = get_db()
-    user = db.execute("SELECT * FROM users WHERE id=? AND role='student'", (uid,)).fetchone()
+    fields = ", ".join(PROFILE)
+    user = db.execute(f"SELECT id,full_name,username,graduated_on,{fields} FROM users WHERE id=? AND role='student'",
+                      (uid,)).fetchone()
     if not user:
         abort(404)
     editable = list(PROFILE) if staff else ["phone_number", "email"]
@@ -896,13 +983,20 @@ def profile(uid):
     docs = db.execute("SELECT id,category,extension,uploaded,decision,reason FROM documents "
                       "WHERE student_id=? ORDER BY id DESC", (uid,)).fetchall()
     rows = db.execute("SELECT id,type,status FROM requests WHERE student_id=? ORDER BY id DESC", (uid,))
-    return render_template("profile.html", student=user, docs=docs, editable=editable, staff=staff, rows=rows)
+    photo = db.execute("SELECT 1 FROM student_photos WHERE student_id=?", (uid,)).fetchone()
+    return render_template("profile.html", has_photo=bool(photo), student=user, docs=docs, editable=editable, staff=staff, rows=rows)
 
 
-@app.post("/staff/reset/<int:uid>")
+@app.route("/staff/reset/<int:uid>", methods=["GET", "POST"])
 @login_required("staff")
 def reset_student_password(uid):
     db = get_db()
+    if request.method == "GET":
+        student = db.execute("SELECT id,full_name FROM users WHERE id=? AND role='student' AND graduated_on IS NULL",
+                             (uid,)).fetchone()
+        if not student:
+            abort(404)
+        return render_template("reset_student.html", student=student)
     password = request.form.get("temporary", "")
     if not MIN_PASSWORD <= len(password) <= MAX_PASSWORD:
         flash("Temporary password must have 8 to 128 characters.", "error")
@@ -920,7 +1014,9 @@ def reset_student_password(uid):
 @login_required("staff")
 def verify(doc):
     db = get_db()
-    row = db.execute("SELECT student_id,category FROM documents WHERE id=? AND student_id IS NOT NULL", (doc,)).fetchone()
+    row = db.execute("""SELECT r.student_id, d.category, d.request_id FROM documents d
+                        JOIN requests r ON r.id=d.request_id
+                        WHERE d.id=? AND d.category='Additional supporting file'""", (doc,)).fetchone()
     decision = request.form.get("decision")
     reason = request.form.get("reason", "").strip()
     if not row or decision not in ("Verified", "Rejected") or len(reason) > 500:
@@ -931,7 +1027,7 @@ def verify(doc):
         db.execute("UPDATE documents SET decision=?,reason=? WHERE id=?", (decision, reason, doc))
         notify(f"{row['category']} · {decision}", row["student_id"])
         db.commit()
-    return redirect(url_for("profile", uid=row["student_id"]))
+    return redirect(url_for("manage_request", request_id=row["request_id"]))
 
 
 @app.post("/student/respond/<int:rid>")
@@ -987,7 +1083,7 @@ def page_error(error):
                 403: "Your account cannot access this page.",
                 404: "This record is unavailable.",
                 409: "The record has changed. Refresh before trying again.",
-                413: "Demo limit: 4 MB total." if app.config["HOSTED_DEMO"] else "Upload up to four files of 5 MB each.",
+                413: "Demo limit: 4 MB total." if app.config["HOSTED_DEMO"] else "Submission too large. Supporting documents are limited to 30 MB each.",
                 429: "Too many attempts. Try again in five minutes."}
     return render_template("error.html", code=error.code, message=messages[error.code]), error.code
 
@@ -1031,11 +1127,12 @@ def admin():
             username = request.form.get("username", "").strip().lower()
             password = request.form.get("password", "")
             error = new_student_error(db, {"full_name": name, "username": username, "permit_expiry": ""}, password)
-            if error or profile_error({"username": username}):
-                flash("Check the name, username and temporary password.", "error")
+            email = request.form.get("email", "").strip()
+            if error or profile_error({"username": username, "email": email}):
+                flash("Check the name, username, email and temporary password.", "error")
             else:
-                db.execute("INSERT INTO users(full_name,username,password_hash,role,must_change_password) "
-                           "VALUES(?,?,?,'staff',1)", (name, username, generate_password_hash(password)))
+                db.execute("INSERT INTO users(full_name,username,password_hash,role,must_change_password,email) "
+                           "VALUES(?,?,?,'staff',1,?)", (name, username, generate_password_hash(password), email))
                 flash("Staff account created.", "success")
         else:
             target = db.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
@@ -1073,8 +1170,9 @@ def preferences():
     if request.method == "POST":
         email = request.form.get("email", "").strip()
         enabled = int(request.form.get("enabled") == "on")
-        if (enabled and not email) or profile_error({"email": email}):
-            flash("Enter a valid email address.", "error")
+        error = profile_error({"email": email}, uid)
+        if (enabled and not email) or error:
+            flash(error or "Enter a valid email address.", "error")
         else:
             old = db.execute("SELECT email FROM users WHERE id=?", (uid,)).fetchone()
             if not enabled or old["email"] != email:

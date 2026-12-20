@@ -6,9 +6,9 @@
   <title>{% block title %}{% endblock %} | SIE Request &amp; Deadline Tracker</title>
   <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-  <link rel="stylesheet" href="/static/portal.css">
+  <link rel="stylesheet" href="/static/portal.css?v=date-pickers">
 </head>
-<body class="{{ 'signed' if session.user_id else 'guest' }}">
+<body class="{{ 'signed' if session.user_id else 'guest' }}"{% if session.role == 'staff' %} data-date-pickers{% endif %}>
   {% include "_icons.html" %}
   <a class="skip-link" href="#content">Skip to main content</a>
   <header class="topbar">
@@ -19,7 +19,6 @@
         <small>School of International Education</small>
       </span>
     </a>
-    <div class="tools"><button id="lang" type="button">中文</button><button id="theme" type="button" aria-label="Toggle dark mode">◐</button></div>
     {% if session.user_id %}
       <nav class="mainnav" aria-label="Main">
         {% if session.role == 'staff' %}
@@ -66,7 +65,6 @@
     {% endfor %}
     {% block content %}{% endblock %}
   </main>
-  {% if not config.PRODUCTION %}<footer>Software Project Management prototype, Zhengzhou University. Sample data only.</footer>{% endif %}
-  <script src="/static/portal.js"></script>
+  <script src="/static/portal.js?v=date-pickers"></script>
 </body>
 </html>

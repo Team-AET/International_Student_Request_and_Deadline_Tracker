@@ -32,25 +32,33 @@
       <p id="password-help" class="help">At least {{ min_password }} characters. The student can change it after logging in.</p>
     </div>
     <div class="field">
-      <label for="permit_expiry">Permit expiry date <span class="optional">(optional)</span></label>
-      <input id="permit_expiry" name="permit_expiry" type="date" value="{{ form.permit_expiry }}">
+      <label for="photo">Student photo</label>
+      <input id="photo" name="photo" type="file" accept=".jpg,.jpeg,.png">
+      <p class="help">JPG or PNG, up to 5 MB.</p>
     </div>
     {% for key, label in profile_fields.items() %}
       <div class="field">
-        <label for="{{ key }}">{{ label }} <span class="optional">(optional)</span></label>
+        {% set mandatory = key in ('nationality', 'birth_date', 'sex', 'visa_expiry') %}
+        <label for="{{ key }}">{{ label }}{% if not mandatory %} <span class="optional">(optional)</span>{% endif %}</label>
+        {% if key == 'admission_year' %}
+          {% with value=form.admission_year %}{% include "_admission_year.html" %}{% endwith %}
+        {% elif key == 'sex' %}
+          {% with value=form.sex %}{% include "_sex.html" %}{% endwith %}
+        {% else %}
         <input id="{{ key }}" name="{{ key }}" type="{{ 'date' if key.endswith(('_expiry','_date')) else 'email' if key == 'email' else 'tel' if key == 'phone_number' else 'text' }}"
-               maxlength="100" value="{{ form[key] }}">
+               maxlength="100" value="{{ form[key] }}" {{ "required" if mandatory }}>
+        {% endif %}
       </div>
     {% endfor %}
   </div>
   <fieldset class="uploads">
     <legend>Supporting documents <span class="optional">(optional)</span></legend>
-    <p class="help" id="formats">PDF, JPG or PNG · {{ 'Under 4 MB combined' if config.HOSTED_DEMO else 'Up to 5 MB per file' }}</p>
+    <p class="help" id="formats">PDF, DOC, DOCX, JPG or PNG · {{ 'Under 4 MB combined' if config.HOSTED_DEMO else 'Up to 30 MB per file' }}</p>
     <div class="form-grid">
       {% for key, label in document_fields.items() %}
         <div class="field">
           <label for="{{ key }}">{{ label }}</label>
-          <input type="file" id="{{ key }}" name="{{ key }}" accept=".pdf,.jpg,.jpeg,.png" aria-describedby="formats">
+          <input type="file" id="{{ key }}" name="{{ key }}" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png" aria-describedby="formats">
         </div>
       {% endfor %}
     </div>
@@ -92,7 +100,7 @@
                       <div><strong>{{ label }}</strong> <span translate="no">{{ ('••••' ~ s[key][-3:]) if key == 'passport_number' else s[key] }}</span></div>
                     {% endfor %}
                     {% for doc in documents.get(s.id, []) %}
-                      <div><a href="{{ url_for('download_document', document_id=doc.id) }}">{{ doc.category }}{{ doc.extension }}</a></div>
+                      <div>{{ doc.category }} {% with document=doc %}{% include "_document_links.html" %}{% endwith %}</div>
                     {% endfor %}
                   </details>
                 {% endif %}
@@ -154,7 +162,7 @@
                       <div><strong>{{ label }}</strong> <span translate="no">{{ ('••••' ~ s[key][-3:]) if key == 'passport_number' else s[key] }}</span></div>
                     {% endfor %}
                     {% for doc in documents.get(s.id, []) %}
-                      <div><a href="{{ url_for('download_document', document_id=doc.id) }}">{{ doc.category }}{{ doc.extension }}</a></div>
+                      <div>{{ doc.category }} {% with document=doc %}{% include "_document_links.html" %}{% endwith %}</div>
                     {% endfor %}
                   </details>
                 {% endif %}

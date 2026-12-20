@@ -1,0 +1,13 @@
+{% include "_document_links.html" %} {{ document.uploaded or "" }}
+{% if document.category == "Additional supporting file" %}
+  <div>{{ document.decision or 'Pending verification' }}</div>
+  {% if document.reason %}<p>{{ document.reason }}</p>{% endif %}
+  {% if session.role == 'staff' %}
+        <form method="post" action="/verify/{{ document.id }}" class="actions">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <label>Review comment<input name="reason" maxlength="500"></label>
+          <button name="decision" value="Verified" class="btn">Verify</button>
+          <button name="decision" value="Rejected" class="btn btn-secondary">Reject</button>
+        </form>
+  {% endif %}
+{% endif %}

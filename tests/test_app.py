@@ -2,8 +2,10 @@ import re
 import sqlite3
 from datetime import date, timedelta
 from io import BytesIO
+from zipfile import ZipFile
 
 import pytest
+from PIL import Image
 from pypdf import PdfWriter
 
 import app as tracker
@@ -175,7 +177,8 @@ def test_dashboard_lists_only_permits_within_60_days(client):
 
 
 def add_student(client, **fields):
-    data = {"full_name": "Lina Park", "username": "lina", "password": "welcome123", "permit_expiry": "2027-09-01"}
+    data = {"full_name": "Lina Park", "username": "lina", "password": "welcome123",
+            "nationality": "Korean", "sex": "Female", "birth_date": "2002-04-01", "visa_expiry": "2027-09-01"}
     data.update(fields, csrf_token=csrf_token(client, "/staff/students"))
     return client.post("/staff/students", data=data, follow_redirects=True).get_data(as_text=True)
 
@@ -539,7 +542,10 @@ def test_verification_and_migration(client):
     add_student(client, passport=(BytesIO(sample_pdf()), "a.pdf"))
     path = f"/profile/{student_id('lina')}"
     data = {"csrf_token": csrf_token(client, path), "decision": "Verified"}
-    assert b"Verified" in client.post("/verify/1", data=data, follow_redirects=True).data
+    page = client.get(path).data
+    assert b"Verified" in page and b"Pending verification" not in page
+    assert b'type="password"' not in page and b'password_hash' not in page
+    assert client.post("/verify/1", data=data).status_code == 400
     with tracker.app.app_context():
         tracker.upgrade_db()
         tracker.upgrade_db()
@@ -560,14 +566,19 @@ def test_multiple_files_and_issued_document(client):
     files = [(BytesIO(sample_pdf()), "proof.pdf") for _ in range(2)]
     data = {"type": "Transcript", "csrf_token": csrf_token(client, path), "supporting_file": files}
     assert client.post(path, data=data).status_code == 302
-    assert client.get("/student/requests/5").data.count(b"Download PDF") == 2
+    page = client.get("/student/requests/5").data
+    assert page.count(b"Download PDF") == page.count(b"Pending verification") == 2
     login(client, "staff")
+    review = {"csrf_token": csrf_token(client, "/staff/requests/5"), "decision": "Verified"}
+    page = client.post("/verify/1", data=review, follow_redirects=True).data
+    assert page.count(b"Pending verification") == 1 and b"Verified" in page
     path = "/staff/requests/1"
     data = {"csrf_token": csrf_token(client, path), "status": "Approved",
             "issued": (BytesIO(sample_pdf()), "issued.pdf")}
     assert client.post(path, data=data).status_code == 302
     login(client, "amina")
-    assert b"Issued document" in client.get("/student/requests/1").data
+    page = client.get("/student/requests/1").data
+    assert b"Issued document" in page and b"Pending verification" not in page
 
 
 def test_administration_and_suspension(client):
@@ -577,6 +588,8 @@ def test_administration_and_suspension(client):
     result = runner.invoke(args=["create-admin", "rootadmin"], input="staff-pass123\nstaff-pass123\n")
     assert result.exit_code == 0, result.output
     assert b"Activity log" in login(client, "rootadmin", "staff-pass123").data
+    admin_page = client.get("/admin").data
+    assert b'id="lang"' not in admin_page and b'id="theme"' not in admin_page
     token = csrf_token(client, "/admin")
     data = {"csrf_token": token, "action": "create", "name": "New Staff", "username": "newstaff",
             "password": "staff-pass123"}
@@ -683,3 +696,116 @@ def test_demo_login_survives_worker_change(tmp_path, monkeypatch):
     assert browser.post("/login?role=student", data=payload).status_code == 302
     monkeypatch.setattr(tracker.tempfile, "gettempdir", lambda: str(tmp_path / "third"))
     assert b"Welcome, Amina" in browser.get("/student").data
+
+
+def test_email_login_and_student_fields(client):
+    login(client, "staff")
+    page = client.get("/staff/students").data
+    assert b'id="lang"' not in page and b'id="theme"' not in page
+    assert b'name="visa_expiry"' in page and b'name="permit_expiry"' not in page
+    assert "Nationality and date of birth are required" in add_student(client, nationality=" ")
+    assert "Nationality and date of birth are required" in add_student(client, birth_date="")
+    assert "Select Male or Female" in add_student(client, sex="")
+    assert "Select Male or Female" in add_student(client, sex="invalid")
+    assert "Visa expiry is required" in add_student(client, visa_expiry="")
+    assert b'<select id="sex" name="sex" required>' in page
+    assert b"Software Project Management prototype" not in page
+    assert student_count() == 3
+    client.post("/preferences", data={"email": "office@example.org", "csrf_token": csrf_token(client, "/preferences")})
+    assert b"Dashboard" in login(client, "Office@example.org").data
+    assert "already in use" in add_student(client, email="OFFICE@example.org")
+    assert "Lina Park was added" in add_student(client, email="lina@example.org")
+    assert b"Please choose your own password" in login(client, "LINA@example.org", "welcome123").data
+
+
+def test_photo_permissions_and_replacement(client):
+    def image(color):
+        data = BytesIO()
+        Image.new("RGB", (5, 5), color).save(data, "PNG")
+        return data.getvalue()
+
+    login(client, "staff")
+    add_student(client, photo=(BytesIO(image("red")), "photo.png"))
+    path = f"/profile/{student_id('lina')}"
+    photo = path + "/photo"
+    assert client.get(photo).data == image("red")
+    token = csrf_token(client, path)
+    client.post(photo, data={"photo": (BytesIO(image("blue")), "new.png"), "csrf_token": token})
+    assert client.get(photo).data == image("blue")
+    client.post(photo, data={"action": "delete", "csrf_token": token})
+    assert client.get(photo).status_code == 404
+    login(client, "amina")
+    assert client.get(photo).status_code == 404
+    own = f"/profile/{student_id('amina')}"
+    assert client.post(own + "/photo", data={"action": "delete", "csrf_token": csrf_token(client, own)}).status_code == 403
+
+
+def test_word_and_pdf_preview(client):
+    login(client, "amina")
+    path = "/student/requests/new"
+    doc = BytesIO()
+    with ZipFile(doc, "w") as archive:
+        archive.writestr("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                         '<w:body><w:p><w:r><w:t>Proof &amp; details</w:t></w:r></w:p></w:body></w:document>')
+    data = {"type": "Study certificate", "csrf_token": csrf_token(client, path),
+            "supporting_file": [(BytesIO(doc.getvalue()), "proof.docx"), (BytesIO(sample_pdf()), "proof.pdf")]}
+    assert client.post(path, data=data).status_code == 302
+    assert b"Proof &amp; details" in client.get("/documents/1?preview=1").data
+    assert client.get("/documents/1").data == doc.getvalue()
+    assert client.get("/documents/2?preview=1").headers["Content-Disposition"].startswith("inline")
+    login(client, "sara")
+    assert client.get("/documents/1?preview=1").status_code == 404
+    login(client, "staff")
+    assert b"Proof &amp; details" in client.get("/documents/1?preview=1").data
+    assert not tracker.valid_document(b"fake", ".doc")
+    assert not tracker.valid_document(b"fake", ".docx")
+
+
+def test_supporting_document_size_boundary(client):
+    login(client, "amina")
+    path = "/student/requests/new"
+    data = {"type": "Transcript", "csrf_token": csrf_token(client, path)}
+    pdf = sample_pdf()
+    limit = 30 * 1024**2
+    for size in (limit + 1, limit):
+        padded = pdf.replace(b"%%EOF", b" " * (size - len(pdf)) + b"%%EOF")
+        result = client.post(path, data={**data, "supporting_file": (BytesIO(padded), "proof.pdf")})
+        if size > limit:
+            assert b"exceeds 30 MB" in result.data
+        else:
+            assert result.status_code == 302
+
+
+def test_student_profile_keeps_password_link_without_credentials(client):
+    login(client, "staff")
+    path = f"/profile/{student_id('amina')}"
+    client.post(path, data={"csrf_token": csrf_token(client, path), "student_number": "ZZ123"})
+    assert b'Username <span translate="no">amina</span></p>' in client.get(path).data
+    assert b"/account/password" in login(client, "amina").data
+    page = client.get(path).data
+    assert b"amina" in page and page.count(b"ZZ123") == 1
+    assert b'href="/account/password"' in page
+    assert b'type="password"' not in page and b"password_hash" not in page
+    assert tracker.DEMO_PASSWORD.encode() not in page
+    assert b'Username <span translate="no">amina</span></p>' in page
+
+
+def test_admin_date_controls(client):
+    with tracker.app.app_context():
+        db = tracker.get_db()
+        db.execute("UPDATE users SET is_admin=1 WHERE username='staff'")
+        db.commit()
+    login(client, "staff")
+    path = f"/profile/{student_id('amina')}"
+    for url in ("/staff/students", path, "/updates", "/calendar"):
+        page = client.get(url).data
+        assert b"data-date-pickers" in page
+        if url == "/calendar":
+            assert b'type="month"' in page
+        elif url == "/updates":
+            assert page.count(b'type="date"') == 2
+        else:
+            assert page.count(b'type="date"') == 5
+            assert b'<select name="admission_year"' in page
+    client.post(path, data={"csrf_token": csrf_token(client, path), "admission_year": "2024"})
+    assert b'<option value="2024" selected>' in client.get(path).data

@@ -9,6 +9,7 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label>Full name<input name="name" required maxlength="100"></label>
     <label>Username<input name="username" pattern="[a-z0-9._\-]{3,30}" required autocomplete="off"></label>
+    <label>Email address<input name="email" type="email" maxlength="100"></label>
     <label>Temporary password<input name="password" type="password" minlength="8" maxlength="128" autocomplete="new-password" required></label>
     <div class="actions"><button class="btn" name="action" value="create">Create staff account</button></div>
   </form>

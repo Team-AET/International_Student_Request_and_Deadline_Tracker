@@ -1,0 +1,6 @@
+<select id="sex" name="sex" required>
+  <option value="" disabled {{ 'selected' if value not in ('Male', 'Female') }}>Select sex</option>
+  {% for choice in ('Male', 'Female') %}
+    <option value="{{ choice }}" {{ 'selected' if value == choice }}>{{ choice }}</option>
+  {% endfor %}
+</select>

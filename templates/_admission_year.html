@@ -1,0 +1,10 @@
+{% set years = admission_years() %}
+<select name="admission_year" id="admission_year">
+  <option value="">Select year</option>
+  {% if value and (value|int not in years or value|string != value|int|string) %}
+    <option selected>{{ value }}</option>
+  {% endif %}
+  {% for year in years %}
+    <option value="{{ year }}" {{ 'selected' if value|string == year|string }}>{{ year }}</option>
+  {% endfor %}
+</select>

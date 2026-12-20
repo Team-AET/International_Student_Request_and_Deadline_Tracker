@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Document preview{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>{{ document.category }}</h1>
+  <a href="{{ url_for('download_document', document_id=document.id) }}">Download {{ document.extension[1:]|upper }}</a>
+  <p class="muted">Text preview. Download the original for images and formatting.</p>
+  <div class="event"><p>{{ text or "No readable text found." }}</p></div>
+</section>
+{% endblock %}

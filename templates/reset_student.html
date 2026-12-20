@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Reset student password{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>Reset password for {{ student.full_name }}</h1>
+  <form method="post" action="/staff/reset/{{ student.id }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Temporary password<input type="password" autocomplete="new-password" name="temporary" required minlength="8" maxlength="128"></label>
+    <p>Verify identity first. This signs the student out and requires a new password at next login.</p>
+    <button class="btn">Reset password</button>
+  </form>
+  <a href="{{ url_for('profile', uid=student.id) }}">Back to profile</a>
+</section>
+{% endblock %}

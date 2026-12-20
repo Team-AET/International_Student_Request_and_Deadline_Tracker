@@ -1,50 +1,60 @@
 {% extends "base.html" %}
 {% block title %}Student profile{% endblock %}
 {% block content %}
-<h1><span translate="no">{{ student.full_name }}</span></h1><p class="muted"><span translate="no">{{ student.username }}</span> · {{ student.student_number or 'No student ID' }}</p>
-<form method="post" class="card" enctype="multipart/form-data">
+<h1><span translate="no">{{ student.full_name }}</span></h1>
+<p class="muted">Username <span translate="no">{{ student.username }}</span></p>
+{% if staff or has_photo %}
+<section class="card">
+  <h2>Student photo</h2>
+  {% if has_photo %}<img src="{{ url_for('student_photo', uid=student.id) }}" alt="Student photo" width="140">{% endif %}
+  {% if staff %}
+    <form method="post" action="{{ url_for('student_photo', uid=student.id) }}" enctype="multipart/form-data">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label>JPG or PNG, up to 5 MB<input type="file" name="photo" accept=".jpg,.jpeg,.png" required></label>
+      <div class="actions">
+        <button class="btn">{{ 'Update' if has_photo else 'Add' }} photo</button>
+        {% if has_photo %}<button class="btn btn-secondary" name="action" value="delete" formnovalidate data-confirm="Delete this photo?">Delete photo</button>{% endif %}
+      </div>
+    </form>
+  {% endif %}
+</section>
+{% endif %}
+<form method="post" class="card" enctype="multipart/form-data" autocomplete="off">
   <h2>Student profile</h2>
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <div class="form-grid">
     {% if staff %}<label>Full name<input name="full_name" value="{{ student.full_name }}" required maxlength="100"></label>{% endif %}
     {% for k,label in profile_fields.items() %}
       <label>{{ label }}
+        {% if k == 'admission_year' and staff %}
+          {% with value=student.admission_year %}{% include "_admission_year.html" %}{% endwith %}
+        {% elif k == 'sex' and staff %}
+          {% with value=student.sex %}{% include "_sex.html" %}{% endwith %}
+        {% else %}
         <input name="{{ k }}" type="{{ 'date' if k.endswith(('_date','_expiry')) else 'email' if k == 'email' else 'text' }}"
-               value="{{ student[k] or '' }}" maxlength="100" {{ 'readonly' if k not in editable }}>
+               value="{{ student[k] or '' }}" maxlength="100" {{ 'readonly' if k not in editable }} {{ 'required' if staff and k in ('nationality', 'birth_date', 'visa_expiry') }}>
+        {% endif %}
       </label>
     {% endfor %}
   </div>
   {% if staff %}
-    <h3>Upload new documents</h3><p>PDF, JPG or PNG · {{ 'Under 4 MB combined' if config.HOSTED_DEMO else '5 MB per file' }}. Previous versions are retained.</p>
+    <h3>Upload new documents</h3><p>PDF, DOC, DOCX, JPG or PNG · {{ 'Under 4 MB combined' if config.HOSTED_DEMO else '30 MB per file' }}. Previous versions are retained.</p>
     <div class="form-grid">
-      {% for k,label in document_fields.items() %}<label>{{ label }}<input type="file" name="{{ k }}" accept=".pdf,.jpg,.jpeg,.png"></label>{% endfor %}
+      {% for k,label in document_fields.items() %}<label>{{ label }}<input type="file" name="{{ k }}" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"></label>{% endfor %}
     </div>
   {% endif %}
   <div class="actions"><button class="btn">Save profile</button></div>
 </form>
 {% if staff and not student.graduated_on %}
-<details class="card"><summary>Reset student password</summary>
-  <form method="post" action="/staff/reset/{{ student.id }}">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label>Temporary password<input type="password" autocomplete="new-password" name="temporary" required minlength="8" maxlength="128"></label>
-    <p>Verify identity first. This signs the student out and requires a new password at next login.</p>
-    <button class="btn">Reset password</button>
-  </form>
-</details>
+<a class="btn btn-secondary" href="{{ url_for('reset_student_password', uid=student.id) }}">Reset student password</a>
 {% endif %}
 <section class="card"><h2>Documents</h2>
   {% for d in docs %}
     <article class="event">
-      <strong>{{ d.category }}</strong> · {{ d.uploaded or '' }} · {{ d.decision or 'Pending verification' }}
+      <strong>{{ d.category }}</strong> · {{ d.uploaded or '' }} · {{ d.decision or 'Verified' }}
       {% if d.reason %}<p><span translate="no">{{ d.reason }}</span></p>{% endif %}
       {% if staff %}
-        <a href="/documents/{{ d.id }}">Download {{ d.extension }}</a>
-        <form method="post" action="/verify/{{ d.id }}" class="actions">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <label>Review comment<input name="reason" maxlength="500"></label>
-          <button name="decision" value="Verified" class="btn">Verify</button>
-          <button name="decision" value="Rejected" class="btn btn-secondary">Reject</button>
-        </form>
+        {% with document=d %}{% include "_document_links.html" %}{% endwith %}
       {% endif %}
     </article>
   {% else %}No documents on file.{% endfor %}
